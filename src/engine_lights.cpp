@@ -96,6 +96,8 @@ float LinearChannel(float channel, float peak)
 
 bool Precedes(const LocalPointLight& a, const LocalPointLight& b, const float cameraPosition[3])
 {
+    if (engine::OutranksBySource(a, b) || engine::OutranksBySource(b, a))
+        return engine::OutranksBySource(a, b);
     if (a.rankPriority != b.rankPriority)
         return a.rankPriority > b.rankPriority;
     const double aDistance = SquaredDistance(a.position, cameraPosition);
@@ -436,12 +438,29 @@ bool BoundCandidate(const LocalPointLight& light, const PointLightUpload& upload
     return candidate.cutoff > 0.0f;
 }
 
-bool RankCandidate(LocalLightInputs& out, const LocalPointLight& candidate, const float cameraPosition[3])
+LocalLightSelection RankCandidate(LocalLightInputs& out, const LocalPointLight& candidate,
+                                  const float cameraPosition[3])
 {
     LocalPointLight ranked = candidate;
     ranked.rankPriority = engine::LocalLightPriority(ranked, cameraPosition);
-    InsertRankedLight(out.candidates, out.candidateCount, kLocalLightCandidatePool, ranked, cameraPosition);
-    return InsertRankedLight(out.pointLights, out.pointLightCount, kMaxLocalPointLights, ranked, cameraPosition);
+    const bool pooled =
+        InsertRankedLight(out.candidates, out.candidateCount, kLocalLightCandidatePool, ranked, cameraPosition);
+    if (InsertRankedLight(out.pointLights, out.pointLightCount, kMaxLocalPointLights, ranked, cameraPosition))
+        return LocalLightSelection::Selected;
+    return pooled ? LocalLightSelection::PooledOnly : LocalLightSelection::OutsidePool;
+}
+
+LocalLightSelection SelectInView(LocalLightInputs& out, const LocalPointLight& light, const LocalLightCamera& camera,
+                                 const PointLightUpload& upload)
+{
+    LocalPointLight candidate;
+    if (!CandidateInputsValid(out, light, camera.position, upload))
+        return LocalLightSelection::InvalidInputs;
+    if (!BoundCandidate(light, upload, candidate))
+        return LocalLightSelection::TooFaint;
+    if (!PointLightMeetsView(candidate, camera))
+        return LocalLightSelection::OutsideView;
+    return RankCandidate(out, candidate, camera.position);
 }
 }
 
@@ -539,15 +558,44 @@ bool SelectLocalPointLight(LocalLightInputs& out, const LocalPointLight& light, 
 {
     LocalPointLight candidate;
     return CandidateInputsValid(out, light, cameraPosition, upload) && BoundCandidate(light, upload, candidate) &&
-           RankCandidate(out, candidate, cameraPosition);
+           RankCandidate(out, candidate, cameraPosition) == LocalLightSelection::Selected;
 }
 
 bool SelectLocalPointLightInView(LocalLightInputs& out, const LocalPointLight& light,
                                  const LocalLightCamera& camera, const PointLightUpload& upload)
 {
-    LocalPointLight candidate;
-    return CandidateInputsValid(out, light, camera.position, upload) && BoundCandidate(light, upload, candidate) &&
-           PointLightMeetsView(candidate, camera) && RankCandidate(out, candidate, camera.position);
+    return SelectInView(out, light, camera, upload) == LocalLightSelection::Selected;
+}
+
+LocalLightSelection SelectLocalPointLightInViewFor(LocalLightInputs& out, const LocalPointLight& light,
+                                                   const LocalLightCamera& camera, const PointLightUpload& upload)
+{
+    return SelectInView(out, light, camera, upload);
+}
+
+bool OutranksBySource(const LocalPointLight& light, const LocalPointLight& other)
+{
+    return light.source == LocalLightSource::Spell && other.source != LocalLightSource::Spell;
+}
+
+const char* LocalLightSelectionName(LocalLightSelection selection)
+{
+    switch (selection)
+    {
+    case LocalLightSelection::Selected:
+        return "selected";
+    case LocalLightSelection::PooledOnly:
+        return "in the candidate pool, outside the eight brightest";
+    case LocalLightSelection::InvalidInputs:
+        return "invalid position, colour or upload";
+    case LocalLightSelection::TooFaint:
+        return "too faint to reach anything";
+    case LocalLightSelection::OutsideView:
+        return "sphere outside the view";
+    case LocalLightSelection::OutsidePool:
+        return "outranked out of the candidate pool";
+    }
+    return "unknown";
 }
 
 bool CapturedLightsUsable(LocalLightCapture capture)

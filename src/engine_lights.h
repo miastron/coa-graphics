@@ -93,6 +93,16 @@ struct LocalLightInputs
     LocalLightCapture capture = LocalLightCapture::Captured;
 };
 
+enum class LocalLightSelection : uint32_t
+{
+    Selected,
+    PooledOnly,
+    InvalidInputs,
+    TooFaint,
+    OutsideView,
+    OutsidePool,
+};
+
 bool PointLightMeetsView(const LocalPointLight& light, const LocalLightCamera& camera, float margin = 0.0f);
 
 namespace engine
@@ -109,6 +119,10 @@ bool SelectLocalPointLight(LocalLightInputs& out, const LocalPointLight& light, 
                            const PointLightUpload& upload);
 bool SelectLocalPointLightInView(LocalLightInputs& out, const LocalPointLight& light,
                                  const LocalLightCamera& camera, const PointLightUpload& upload);
+LocalLightSelection SelectLocalPointLightInViewFor(LocalLightInputs& out, const LocalPointLight& light,
+                                                   const LocalLightCamera& camera, const PointLightUpload& upload);
+bool OutranksBySource(const LocalPointLight& light, const LocalPointLight& other);
+const char* LocalLightSelectionName(LocalLightSelection selection);
 bool CapturedLightsUsable(LocalLightCapture capture);
 const char* LocalLightCaptureName(LocalLightCapture capture);
 LocalLightCapture CapturePointLightTable(uintptr_t sceneSlot, const LocalLightCamera& camera,

@@ -2,6 +2,7 @@
 
 #include "client_code.h"
 #include "engine_lights.h"
+#include "log.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,9 @@ constexpr float kSpellLongestFrameSeconds = 0.1f;
 constexpr float kSpellLightSmallestPower = 0.5f;
 constexpr float kSpellGlowFullPowerExtent = 3.0f;
 constexpr uint32_t kSpellTintCacheEntries = 256;
+constexpr double kSpellLightDetailLogSeconds = 0.25;
+constexpr unsigned kSpellModelLogLinesPerWindow = 40;
+constexpr double kSpellModelLogWindowSeconds = 1.0;
 
 namespace engine
 {
@@ -131,6 +135,9 @@ public:
     void Clear();
     uint32_t Gathering() const { return m_gatheringCount; }
     uint32_t Count() const { return m_publishedCount; }
+    uint32_t PublishedFrame() const { return m_publishedFrames; }
+    double PublishedSeconds() const { return m_publishedSeconds; }
+    uintptr_t Model(uint32_t index) const { return index < m_publishedCount ? m_published[index].model : 0; }
     bool Light(uint32_t index, float intensity, LocalPointLight& out) const;
 
 private:
@@ -142,8 +149,16 @@ private:
         float tint[3] = {};
     };
 
+    struct LoggedModel
+    {
+        uintptr_t model = 0;
+        double detailSeconds = 0.0;
+    };
+
     const CachedTint& CachedTintFor(const SpellGlow& glow);
     void Tint(SpellGlow& glow);
+    void LogPublishedModels();
+    void LogDetail(const SpellGlow& glow, const char* event);
 
     TextureTintReader m_tintReader = nullptr;
     CachedTint m_tints[kSpellTintCacheEntries] = {};
@@ -153,6 +168,11 @@ private:
     SpellGlow m_published[kMaxSpellLightModels] = {};
     uint32_t m_publishedCount = 0;
     float m_frameSeconds = kSpellNominalFrameSeconds;
+    uint32_t m_publishedFrames = 0;
+    double m_publishedSeconds = 0.0;
+    LoggedModel m_logged[kMaxSpellLightModels] = {};
+    uint32_t m_loggedCount = 0;
+    LogLineBudget m_log{kSpellModelLogLinesPerWindow, kSpellModelLogWindowSeconds};
 };
 
 namespace engine

@@ -96,6 +96,7 @@ namespace
 constexpr UINT kPixelConstants = 105;
 constexpr UINT kSurfaceLightRegister = 100;
 constexpr UINT kSurfaceLightRegisters = 5;
+constexpr uint32_t kSurfaceLightShapeFirstTexel = 3 * kMaxLocalPointLights;
 constexpr DWORD kSceneBeforeLightsStage = 1;
 constexpr DWORD kLocalLightStage = 8;
 constexpr UINT kSampleSideRegister = 99;
@@ -1657,6 +1658,14 @@ float StrongestSurfaceLight(const Float4* lightData, uint32_t count)
     return strongest;
 }
 
+bool SpellLightsOnSurfaces(const Float4* lightData, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; ++i)
+        if (lightData[kSurfaceLightShapeFirstTexel + i].x > 0.5f && lightData[i * 3 + 1].w > 0.0f)
+            return true;
+    return false;
+}
+
 float SurfaceLightVisibility(const Float4* lightData, uint32_t count, uint32_t ambient, uint32_t direct)
 {
     float brightest = 0.0f;
@@ -1681,8 +1690,9 @@ SurfaceLightArea AreaOfSurfaceLights(const Float4* lightData, uint32_t count, co
         const Float4& position = lightData[i * 3];
         const Float4& colour = lightData[i * 3 + 1];
         const Float4& attenuation = lightData[i * 3 + 2];
+        const Float4& shape = lightData[kSurfaceLightShapeFirstTexel + i];
         lights[i] = {{position.x, position.y, position.z}, position.w, {colour.x, colour.y, colour.z}, colour.w,
-                     {attenuation.x, attenuation.y, attenuation.z}};
+                     {attenuation.x, attenuation.y, attenuation.z}, shape.x > 0.5f};
     }
     return ProjectSurfaceLights(lights, count, glProjection, vp);
 }
@@ -1778,7 +1788,7 @@ void Renderer::DrawSurfaceLights(IDirect3DDevice9* dev, IDirect3DTexture9* depth
         {frame.strength, frame.reach, draw.ontoViewportTexture ? 1.0f : 0.0f, draw.keepsUnlitPixels ? 1.0f : 0.0f},
         {},
         {},
-        {frame.toLightInView[0], frame.toLightInView[1], frame.toLightInView[2], 0.0f},
+        {frame.toLightInView[0], frame.toLightInView[1], frame.toLightInView[2], frame.spellLights ? 1.0f : 0.0f},
         {clientShadows.count > 0 ? 1.0f : 0.0f, clientShadows.count > 1 ? 1.0f : 0.0f,
          clientShadows.hardwareComparison ? 1.0f : 0.0f, clientShadows.texelSize[0][0]},
     };
@@ -2054,6 +2064,7 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
     BindTerrainShadows(dev, terrainShadows);
     uint32_t pointLightCount = cfg.localLights ? std::min(in.localLights.pointLightCount, kMaxLocalPointLights) : 0;
     Float4 localConstants[32] = {};
+    static_assert(std::size(localConstants) == 4 * kMaxLocalPointLights, "three light texels and a shape each");
     const float surfaceGain = SurfaceLightGain(SkyIlluminant(in.ambientColor, in.directColor));
     for (uint32_t i = 0; i < pointLightCount; ++i)
     {
@@ -2069,6 +2080,10 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
                                          relative[2] * relative[2]);
         localConstants[i * 3 + 2] = {light.attenuation[0], light.attenuation[1], light.attenuation[2],
                                      LocalLightGlowGain(fog, light, distance)};
+        const bool spell = light.source == LocalLightSource::Spell;
+        localConstants[kSurfaceLightShapeFirstTexel + i] = {spell ? 1.0f : 0.0f,
+                                                            spell ? SpellHalfLightDistance(light.cutoff) : 0.0f,
+                                                            0.0f, 0.0f};
     }
     if (pointLightCount > 0)
     {
@@ -2143,7 +2158,8 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
         in.ambientColor,
         in.directColor,
         {toLightInView[0], toLightInView[1], toLightInView[2]},
-        &m_worldShadows};
+        &m_worldShadows,
+        SpellLightsOnSurfaces(localConstants, pointLightCount)};
     const bool lightsReachSurfaces = !surfaceLights.area.Empty();
     CountSurfaceLightCoverage(surfaceLights.area);
     const bool lightsGoIntoTheSceneCopy = lightsReachSurfaces && compositeBlendsInShader &&

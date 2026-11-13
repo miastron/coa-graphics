@@ -460,6 +460,45 @@ struct GlowTravel
     float lead = 0.0f;
 };
 
+struct SpellRejection
+{
+    uintptr_t model = 0;
+    LocalLightSelection selection = LocalLightSelection::Selected;
+};
+
+struct SpellRejectionLog
+{
+    SpellRejection last[kMaxSpellLightModels] = {};
+    uint32_t count = 0;
+    LogLineBudget budget{kSpellModelLogLinesPerWindow, kSpellModelLogWindowSeconds};
+};
+
+SpellRejectionLog& RejectionLog()
+{
+    static SpellRejectionLog log;
+    return log;
+}
+
+void NoteSpellSelection(const SpellLightCollector& lights, uintptr_t model, LocalLightSelection selection,
+                        SpellRejection* seen, uint32_t& seenCount)
+{
+    SpellRejectionLog& log = RejectionLog();
+    LocalLightSelection previous = LocalLightSelection::Selected;
+    for (uint32_t i = 0; i < log.count; ++i)
+        if (log.last[i].model == model)
+            previous = log.last[i].selection;
+    if (seenCount < kMaxSpellLightModels)
+        seen[seenCount++] = {model, selection};
+    if (selection == previous || !log.budget.Admit(lights.PublishedSeconds(), "spell light candidates"))
+        return;
+    if (selection == LocalLightSelection::Selected)
+        VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: candidate selected again", static_cast<unsigned>(model),
+                     lights.PublishedFrame(), lights.PublishedSeconds());
+    else
+        VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: candidate rejected, %s", static_cast<unsigned>(model),
+                     lights.PublishedFrame(), lights.PublishedSeconds(), engine::LocalLightSelectionName(selection));
+}
+
 GlowTravel TravelOf(const SpellGlow& merged, float frameSeconds)
 {
     GlowTravel travel;
@@ -606,12 +645,25 @@ uint32_t AddSpellLights(LocalLightInputs& out, const SpellLightCollector& lights
 {
     if (!(upload.spellIntensity > 0.0f) || !CapturedLightsUsable(out.capture))
         return 0;
+    const bool logged = LogEnabled(LogLevel::Debug);
+    SpellRejection seen[kMaxSpellLightModels];
+    uint32_t seenCount = 0;
     uint32_t added = 0;
     for (uint32_t i = 0; i < lights.Count(); ++i)
     {
         LocalPointLight light;
-        if (lights.Light(i, upload.spellIntensity, light) && SelectLocalPointLightInView(out, light, camera, upload))
+        const LocalLightSelection selection = lights.Light(i, upload.spellIntensity, light)
+                                                  ? SelectLocalPointLightInViewFor(out, light, camera, upload)
+                                                  : LocalLightSelection::TooFaint;
+        if (selection == LocalLightSelection::Selected)
             ++added;
+        if (logged)
+            NoteSpellSelection(lights, lights.Model(i), selection, seen, seenCount);
+    }
+    if (logged)
+    {
+        std::memcpy(RejectionLog().last, seen, seenCount * sizeof(SpellRejection));
+        RejectionLog().count = seenCount;
     }
     return added;
 }
@@ -673,6 +725,54 @@ void SpellLightCollector::Publish(float frameSeconds)
     m_frameSeconds = std::isfinite(frameSeconds)
                          ? std::clamp(frameSeconds, kSpellShortestFrameSeconds, kSpellLongestFrameSeconds)
                          : kSpellNominalFrameSeconds;
+    ++m_publishedFrames;
+    m_publishedSeconds += std::isfinite(frameSeconds) && frameSeconds > 0.0f ? frameSeconds : m_frameSeconds;
+    if (LogEnabled(LogLevel::Debug))
+        LogPublishedModels();
+}
+
+void SpellLightCollector::LogDetail(const SpellGlow& glow, const char* event)
+{
+    if (!m_log.Admit(m_publishedSeconds, "spell models"))
+        return;
+    const SpellGlowShape shape = ShapeOfSpellGlow(glow, m_frameSeconds);
+    const float reach = std::min(kSpellLightBaseReach + kSpellLightReachPerExtent * shape.extent, kSpellLightMaxReach);
+    VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: %s, strength %.3f, extent %.2f yd, reach %.1f yd, lead %.2f",
+                 static_cast<unsigned>(glow.model), m_publishedFrames, m_publishedSeconds, event, glow.strength,
+                 shape.extent, reach, TravelOf(glow, m_frameSeconds).lead);
+}
+
+void SpellLightCollector::LogPublishedModels()
+{
+    LoggedModel kept[kMaxSpellLightModels];
+    uint32_t keptCount = 0;
+    for (uint32_t i = 0; i < m_publishedCount; ++i)
+    {
+        const SpellGlow& glow = m_published[i];
+        const LoggedModel* known = nullptr;
+        for (uint32_t j = 0; j < m_loggedCount && !known; ++j)
+            known = m_logged[j].model == glow.model ? &m_logged[j] : nullptr;
+        LoggedModel model = known ? *known : LoggedModel{glow.model, m_publishedSeconds};
+        if (!known)
+            LogDetail(glow, "first seen");
+        else if (m_publishedSeconds - model.detailSeconds >= kSpellLightDetailLogSeconds)
+        {
+            LogDetail(glow, "drawn");
+            model.detailSeconds = m_publishedSeconds;
+        }
+        kept[keptCount++] = model;
+    }
+    for (uint32_t j = 0; j < m_loggedCount; ++j)
+    {
+        bool published = false;
+        for (uint32_t i = 0; i < keptCount && !published; ++i)
+            published = kept[i].model == m_logged[j].model;
+        if (!published && m_log.Admit(m_publishedSeconds, "spell models"))
+            VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: lost, no glow drawn this frame",
+                         static_cast<unsigned>(m_logged[j].model), m_publishedFrames, m_publishedSeconds);
+    }
+    std::memcpy(m_logged, kept, keptCount * sizeof(LoggedModel));
+    m_loggedCount = keptCount;
 }
 
 void SpellLightCollector::Clear()

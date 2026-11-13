@@ -83,6 +83,26 @@ bool LogEnabled(LogLevel level)
     return g_file && static_cast<int>(level) <= g_level;
 }
 
+bool LogLineBudget::Admit(double seconds, const char* topic)
+{
+    if (!m_started || seconds < m_windowStart || seconds - m_windowStart >= m_windowSeconds)
+    {
+        m_started = true;
+        m_windowStart = seconds;
+        m_used = 0;
+    }
+    if (m_used >= m_linesPerWindow)
+    {
+        ++m_dropped;
+        return false;
+    }
+    ++m_used;
+    if (m_dropped > 0)
+        VF_LOG_DEBUG("%s: %u lines dropped by the rate limit", topic, m_dropped);
+    m_dropped = 0;
+    return true;
+}
+
 void LogWrite(LogLevel level, const char* fmt, ...)
 {
     if (!LogEnabled(level))

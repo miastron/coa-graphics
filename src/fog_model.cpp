@@ -569,7 +569,9 @@ float LocalLightGlowGain(const FogParams& fog, const LocalPointLight& light, flo
 
 float LocalLightSurfaceStrength(const Config& cfg, const LocalPointLight& light)
 {
-    return light.source == LocalLightSource::Spell ? cfg.spellSurfaceLights * light.surfaceShare : cfg.surfaceLights;
+    return light.source == LocalLightSource::Spell
+               ? kSpellSurfaceLightGain * cfg.spellSurfaceLights * light.surfaceShare
+               : cfg.surfaceLights;
 }
 
 float SkyIlluminant(uint32_t ambient, uint32_t direct)

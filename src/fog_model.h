@@ -110,6 +110,7 @@ constexpr float kSurfaceLightGainAtReference = 0.42f;
 constexpr float kSurfaceLightGainExponent = -0.5f;
 constexpr float kSurfaceLightGainLowest = 0.05f;
 constexpr float kSurfaceLightGainHighest = 2.0f;
+constexpr float kSpellSurfaceLightGain = 12.0f;
 constexpr float kSurfaceDisplayGamma = 2.2f;
 constexpr float kGlowMeasureYards = 40.0f;
 

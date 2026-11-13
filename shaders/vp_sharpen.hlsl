@@ -2,7 +2,6 @@
 
 sampler2D sImage : register(s0);
 
-static const float kSoftestPeak = 8.0;
 static const float kSharpestPeak = 5.0;
 static const float kSmallestRange = 1.0 / 256.0;
 
@@ -35,7 +34,7 @@ float4 main(float2 pixelIndex : VPOS) : COLOR0
     float3 boxMin = min(crossMin, min(min(a, c), min(g, i)));
     float3 boxMax = max(crossMax, max(max(a, c), max(g, i)));
     float3 weight = SharpeningAmount(crossMin, boxMin, crossMax, boxMax) *
-                    (-1.0 / lerp(kSoftestPeak, kSharpestPeak, SharpeningStrength()));
+                    (-SharpeningStrength() / kSharpestPeak);
     float3 sharpened = ((b + d + f + h) * weight + e) / (1.0 + 4.0 * weight);
     return float4(saturate(sharpened), 1);
 }

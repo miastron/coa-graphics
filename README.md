@@ -273,7 +273,8 @@ The eight uploaded lights are chosen by a stabiliser rather than re-ranked from 
 
 - **Candidates.** Each capture ranks the lights whose sphere meets the view frustum, at any distance, by their irradiance at
   the camera, into a pool of up to 24 candidates. Equal irradiance ranks the nearer light first. The view test comes before
-  the ranking, so a light whose sphere lies wholly outside the view takes no slot. A light behind or beside the camera
+  the ranking, so a light whose sphere lies wholly outside the view takes no slot. Spell lights rank before every world
+  light in the pool, so lamps cannot crowd a spell out of it. A light behind or beside the camera
   still competes while its sphere reaches into the view, which a sphere of up to 200 yd does from far away. A candidate is
   the nearest light already known with the same node address within 2 yd plus 40 yd for each second since the last
   capture that was not held (see Gaps and frames), so a colour or attenuation that animates between captures stays one
@@ -281,7 +282,13 @@ The eight uploaded lights are chosen by a stabiliser rather than re-ranked from 
   while an address the client reuses 10 yd away within one frame at 60 fps is a new light.
 - **Taking a slot.** A free slot goes first to a challenger that evicted its holder, otherwise to the visible candidate with
   the highest smoothed priority (0.3 s). An occupied slot changes hands only when a candidate's smoothed priority exceeds
-  1.5 times the weakest slot's, for three captures in a row.
+  1.5 times the weakest slot's, for three captures in a row. Spell lights outrank lamps here too: a free slot goes to a
+  spell first, the weakest slot is a lamp's while any lamp holds one, a lamp never challenges a spell, and a spell that
+  finds every slot taken takes the weakest lamp's slot in the capture it first appears. The slot shows the lamp until
+  the spell has any weight (the next capture), then only the spell; a spell that leaves before it ever shone hands
+  the slot back to that lamp at the weight it had, so a glow captured once does not blank a lamp. A lamp waiting as
+  heir to an evicted slot that a spell took is released and challenges again. Among themselves spells follow the
+  rules above.
 - **Fades.** A light that takes a slot fades in over 1 s along a smoothstep curve, so neither end of the fade jumps. It
   shines at once in the first capture after a reset (map change, start, a gap of more than 1 s), and when it enters the
   candidates with its centre outside the view. Its sphere then reaches in from the edge, as when the camera turns back
@@ -374,6 +381,87 @@ two of them by 0.241, 1.55 times (2.03 times before); under a lamp, ground of di
 ground's lift (0.97 before); a light at 16 times a lamp lifts the brightest channel by 0.343 and 0.228 where a fully
 lit surface leaves room for 0.346 and 0.228 (0.849 and 0.773 before, white). The lamp's own lift on that ground fell
 from 0.073 to 0.051. Not seen in game.
+
+**Spell lights on surfaces** (Phase 3, owner's request of 2026-11-10: a purple shield lit Lumenveil's ground and grass
+as a wide purple pool at night, ours left them dark green). Lamps keep the path above unchanged (owner's decision:
+spells only). Each light slot has a fourth texel in the light texture (texel 24 + slot, after the eight lights' three):
+`x` marks a spell, `y` carries its half-light distance. A spell's light on a surface is
+`colour · strength · (1 - d²/R²)² / (1 + d/h) · facing`, with `R` the light's sphere (19.4 yd for the logged shield,
+whose attenuation 1, 0, 0.1575 puts 1/64 at 20 yd) and `h = R/4`; at 6 yd it keeps about half of its light at 2 yd,
+where the march's `1/(1 + 0.1575 d²)` keeps a quarter, and it ends at its sphere without the sphere-edge fade. A spell's
+strength was `6 · SpellSurfaceLights` (12 since, see below) times the surface gain above (0.42 at that night, so
+1.26 at the owner's 0.5, against 0.21 before). The albedo it falls on kept half its chroma (none since, see below),
+`lerp(luma, albedo, 0.5)`, blended per channel by the spells' share of the light, so purple on green grass reflects
+purple. Thin surfaces take a spell's light at a
+facing of at least `0.6 · thin`, where `thin` is how far the depth 6 pixels to both sides, across or down, lies behind
+the pixel, over 3% of its depth (grass blades, whose faces turn away from the light, are lit through); it is read only
+when a spell is uploaded (`c103.w`). The surface reach of a spell is where `peak · strength` times that falloff falls
+under the faintness limit below (bisection), so its rectangle holds every pixel it lights. The ideas (a gentler
+falloff, half the chroma, a facing floor of 0.6 on thin surfaces) come from reading Lumenveil's `vf_lamp_surfaces.hlsl`
+(`1/(0.7 s + 0.03 s²)` with `s² = d² + 0.5²`); its code is not taken. Neither wowdecomp nor DXVK's source was needed:
+no client address, and nothing a driver decides (the harness ran under DXVK). The shader uses 11 temporaries and about
+593 instruction slots (477 before).
+
+Harness `--scene` default, `CheckThePurpleShieldLightsTheNightGround` (DXVK): the logged shield (uploaded 0.4770 0.2832
+0.9403, reach 19.4 yd) 2.25 yd above ground, the camera 13.8 yd away, night ambient `FF183656`, direct `FF3C2C44`,
+the owner's `SpellSurfaceLights=0.5`, `SpellLightIntensity=1`, `DecodeLightColours=1`; ground painted as albedo times
+that night's light. Lift in 8-bit steps (R G B) at 1, 3, 6 and 10 yd from the point under the light:
+
+| | 1 yd | 3 yd | 6 yd | 10 yd |
+|---|---|---|---|---|
+| dark grass, before | 7 5 5 | 3 3 3 | 1 1 1 | 0 0 0 |
+| dark grass, after | 34 25 37 | 25 17 28 | 15 9 18 | 7 4 8 |
+| pale ground, before | 14 8 13 | 7 4 7 | 2 1 2 | 1 0 1 |
+| pale ground, after | 56 39 59 | 42 27 44 | 25 15 26 | 11 6 12 |
+
+Grass blades between the camera and the spell, faces turned away: mean lift 0.1 0.2 0.2 before, 20 14 22 after. Step
+by step on dark grass at 1 yd and 6 yd: the falloff alone 8 7 7 and 3 2 2; with the chroma 10 6 12 and 4 2 4; the
+facing floor changes only the blades (0.8 0.3 0.7 to 6.8 3.0 6.2); the gain of 6 gives the table. The pale ground
+under the light stays below 0.5 in linear light (the brightest surface the pass assumes). A lamp's frame is pixel for
+pixel the one before the change (the harness's lamp images compared across both builds), and a lamp's ground beyond a
+spell's reach is the same with the spell beside it (check). Not seen in game.
+
+**Spell lights keep their slot** (owner's report of 2026-11-12 after playing the build above: a purple shield on their own
+character "keeps turning off and on as I move around", the lit ground and grass around it going dark and back; it
+still came on late after the cast; its purple on the ground was very slight). Cause, read from the code and reproduced
+by the harness: a light's priority is its light at the camera, so the shield 14.7 yd away (uploaded 0.2177 0.1292
+0.429, attenuation 1, 0, 0.1575, reach 13 yd) ranked like an Elwynn lamp (1.5 0.4026 0.04349, attenuation 0, 0.7,
+0.03, reach 46.1 yd) 53 yd away. With the eight slots full of nearer lamps the shield was the weakest slot; a lamp
+drifting closer beat 1.5 times its priority for three captures and evicted it, and with 24 lamps in view it fell out
+of the candidate pool altogether, then came back when the lamps moved on. A new shield had to beat 1.5 times the
+weakest lamp for three captures, which a faint one never did, then waited out the lamp's fade. Change: spells rank
+before world lights in the candidate pool and in the stabiliser (see the stabiliser above); lamps among themselves
+rank and swap exactly as before, and every earlier stabiliser check passes unchanged. Not changed: a spell's priority
+among spells, the 0.05 s fade-in and 0.15 s fade-out, the 1/64 cutoff (a spell is rejected only below a peak of 1/64,
+not at the 0.22 the review suggested), and the lead's shrinking of a running spell's reach. Harness (DXVK), with the
+logged numbers at 30 fps: the shield among 24 lamps drifting closer at 3 yd/s for 5 s kept its slot at full strength
+150 of 150 frames and stayed in the pool every frame (32 frames and 123 before); a shield appearing over eight nearer
+lamps reached half strength 0.033 s after its first capture at 30 and at 60 fps (never within 3 s before); the strong
+spell of the earlier check 0.050 s (0.250 s before). A review of that first build found two faults, now checked:
+a lamp heir whose freed slot a spell took stayed dark for the spell's whole life (it shines after 64 frames now,
+while the spell still shines), and a spell captured once blanked the weakest lamp for 63 frames without ever showing
+(0 now). Nine spells over eight lamps take all eight slots, the faintest waits, and the lamps are back at full
+strength 69 frames after the spells leave. LogLevel=2 now writes spell transitions, rate limited: the
+collector's first seen and lost models with strength, extent, reach and lead every 0.25 s per model (frame = publish
+count); the reason a spell candidate is rejected when it changes; the stabiliser's added, slotted (and the lamp that
+gave up its slot), shining, absent, captured again, evicted, removed and forgotten (frame = capture count). Neither
+wowdecomp nor DXVK was needed: no client address and nothing a driver decides.
+
+Purple strength: the albedo under a spell now keeps none of its chroma (`kSpellAlbedoChroma` 0, was 0.5), so a spell
+reflects its own hue at the surface's brightness instead of greying on green grass, and the spell gain is 12 (was 6).
+Harness `CheckTheLoggedShieldShowsPurpleOnGrassAndPaleGround` (DXVK), the logged night (ambient `FF243A46`, direct
+`FF182E42`) and the logged shield 2.25 yd above ground, 8-bit R G B on screen at 1, 3, 6 and 10 yd:
+
+| | 1 yd | 3 yd | 6 yd | 10 yd |
+|---|---|---|---|---|
+| dark grass, before | 35 41 44 | 28 36 36 | 20 32 28 | 14 29 22 |
+| dark grass, after | 49 47 65 | 39 40 53 | 26 34 37 | 16 30 24 |
+| pale ground, before | 64 63 89 | 51 55 76 | 38 48 62 | 29 45 53 |
+| pale ground, after | 82 75 111 | 66 64 93 | 46 52 71 | 30 45 55 |
+
+The pale ground under the light stays below 0.5 in linear light (check), and a lamp's ground beside the spell is
+unchanged (check). On the earlier check's stronger shield the dark grass lift at 1 yd is 52 35 62 steps (34 25 37
+before). Not seen in game.
 
 The whole pass is scaled by how visible the lights are: the brightest uploaded light colour divided by the daylight
 (linear luma of the ambient colour plus half the direct colour, at least 0.02) is the share a light adds to a surface right
@@ -540,9 +628,12 @@ happen in linear light where the device supports sRGB reads and writes of the ba
 the game's multisampling, and smooths the alpha-tested edges multisampling misses.
 
 Sharpening then redraws the smoothed image (or the copy) through a contrast-adaptive filter after AMD FidelityFX CAS. From
-the minimum and maximum of the 3×3 neighbourhood, `w = −sqrt(saturate(min(lo, 2 − hi)/hi))/lerp(8, 5, Sharpening)`, with
+the minimum and maximum of the 3×3 neighbourhood, `w = −Sharpening·sqrt(saturate(min(lo, 2 − hi)/hi))/5`, with
 `lo` and `hi` the cross plus box minima and maxima. The pixel becomes `(e + w·(b + d + f + h))/(1 + 4w)`. Flat areas stay as
-they are, and edges that already have contrast are sharpened less than soft ones. A frame without a world render is left
+they are, and edges that already have contrast are sharpened less than soft ones. The strength starts from nothing: the
+earlier `lerp(8, 5, Sharpening)` gave 0.01 about 63% of the weight at 1, so any value looked fully on; the old minimum
+now sits at about 0.6. The filter looks at screen pixels only, so what is far away is sharpened as hard as what is close
+(see PLAN.md, Phase 6.1, for the distance fade left for later). A frame without a world render is left
 alone. With all three off, nothing is drawn and the textures are released.
 
 **Bloom.** With `Bloom` above 0, the copy is also reduced to five levels at 1/2 to 1/32 of the viewport, in
@@ -2362,8 +2453,8 @@ game, so by default colours still differ from Classic.
 - The sphere reaches 3 yd plus three times the glows' half-diagonal, at most 20 yd. Textures in formats other than
   DXT1/3/5 and 16- and 32-bit RGB keep the track colour.
 - Alpha-blended glows, ribbons, model particles and spell effects stored outside `Spells\` do not glow.
-- Spell lights fade in over 0.05 s and out over 0.15 s instead of a second, and compete for the eight slots with the
-  world's lights by the same priority. So a dim spell far away loses to a nearby torch. A spell light keeps its slot
+- Spell lights fade in over 0.05 s and out over 0.15 s instead of a second, and take a slot before any world light
+  (see the stabiliser above), so a dim spell is never displaced by a brighter or nearer lamp. A spell light keeps its slot
   and weight while it moves up to 2 yd plus 150 yd/s between captures (40 yd/s for a world light), so a fast missile
   is not taken for a new light each frame.
 - The reading, the tint and the thunks are checked by the harness on fake client memory and a harness texture, the lead

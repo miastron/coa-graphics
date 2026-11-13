@@ -17,6 +17,10 @@ constexpr float kFadeSharpness = 4.0f;
 constexpr int kSampledPoints = 200000;
 constexpr float kSampledDepth = 260.0f;
 constexpr float kSampledNearest = 0.2f;
+constexpr float kPurpleSpellColour[3] = {0.4771f, 0.2832f, 0.9403f};
+constexpr float kPurpleSpellAttenuation[3] = {1.0f, 0.0f, 0.1575f};
+constexpr float kPurpleSpellCutoff = 19.4f;
+constexpr float kNightSpellStrength = 1.3f;
 
 SurfaceLight Lamp(float across, float up, float ahead, float strength = 1.0f)
 {
@@ -32,6 +36,23 @@ SurfaceLight Lamp(float across, float up, float ahead, float strength = 1.0f)
         lamp.attenuation[i] = kElwynnLampAttenuation[i];
     }
     return lamp;
+}
+
+SurfaceLight Spell(float across, float up, float ahead, float strength = kNightSpellStrength)
+{
+    SurfaceLight spell = {};
+    spell.viewPosition[0] = across;
+    spell.viewPosition[1] = up;
+    spell.viewPosition[2] = ahead;
+    spell.cutoff = kPurpleSpellCutoff;
+    spell.strength = strength;
+    spell.spell = true;
+    for (int i = 0; i < 3; ++i)
+    {
+        spell.colour[i] = kPurpleSpellColour[i];
+        spell.attenuation[i] = kPurpleSpellAttenuation[i];
+    }
+    return spell;
 }
 
 SurfaceLightArea AreaOf(const std::vector<SurfaceLight>& lamps, const float* projection)
@@ -55,6 +76,9 @@ float LightOnASurfaceFacingIt(const SurfaceLight& lamp, const float point[3])
     if (distanceSquared >= lamp.cutoff * lamp.cutoff)
         return 0.0f;
     const float distance = std::sqrt(distanceSquared);
+    if (lamp.spell)
+        return std::max({lamp.colour[0], lamp.colour[1], lamp.colour[2]}) * lamp.strength *
+               SpellSurfaceFalloff(distance, lamp.cutoff);
     const float falloff = 1.0f / std::max(lamp.attenuation[0] + lamp.attenuation[1] * distance +
                                               lamp.attenuation[2] * distanceSquared,
                                           1.0f);
@@ -173,6 +197,8 @@ void CheckNoLitPointLiesOutsideTheArea()
          {Lamp(30, -3, 120, kBarelyOn), Lamp(42, -3, 128, kBarelyOn), Lamp(55, -2, 140, kBarelyOn),
           Lamp(66, -4, 150, kBarelyOn), Lamp(78, -3, 164, kBarelyOn), Lamp(90, -3, 176, kBarelyOn),
           Lamp(101, -2, 190, kBarelyOn), Lamp(5, -3, -60, kBarelyOn)}},
+        {"a purple spell ahead and a faint one to the right",
+         {Spell(0, -5, 60), Spell(30, -2, 12, kBarelyOn)}},
     };
     for (const Case& sampledCase : cases)
     {

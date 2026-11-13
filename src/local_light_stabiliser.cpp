@@ -36,9 +36,9 @@ bool CentreInView(const LocalPointLight& light, const LocalLightCamera& camera)
     return PointLightMeetsView(light, camera, -light.cutoff);
 }
 
-float FadeOutSeconds(const LocalPointLight& light)
+float FadeOutSeconds(const LocalPointLight& light, bool yieldsToSpell)
 {
-    return light.source == LocalLightSource::Spell ? kSpellLightFadeSeconds : kLocalLightFadeSeconds;
+    return light.source == LocalLightSource::Spell || yieldsToSpell ? kSpellLightFadeSeconds : kLocalLightFadeSeconds;
 }
 
 float FadeInSeconds(const LocalPointLight& light)
@@ -56,6 +56,16 @@ bool StructuralFailure(const LocalLightInputs& lights)
     return lights.candidateCount == 0 && (lights.capture == LocalLightCapture::DamagedTable ||
                                           lights.capture == LocalLightCapture::TableChanged ||
                                           lights.capture == LocalLightCapture::ReadFault);
+}
+
+bool SourceDecides(const LocalPointLight& a, const LocalPointLight& b)
+{
+    return engine::OutranksBySource(a, b) || engine::OutranksBySource(b, a);
+}
+
+bool IsSpell(const LocalPointLight& light)
+{
+    return light.source == LocalLightSource::Spell;
 }
 
 bool PersistentFailure(const LocalLightInputs& lights)
@@ -106,7 +116,9 @@ void LocalLightStabiliser::Step(const LocalLightCamera& camera, int mapId, uint3
     MatchCandidates(camera, lights, AdvanceMatchClock(seconds));
     AdvanceWeights(dt);
     RemoveSpentEntries();
-    FillFreeSlots();
+    const bool spellTookAFreeSlot = FillFreeSlots();
+    if (SeatSpells() || spellTookAFreeSlot)
+        ReleaseLampHeirsBeyondEvictions();
     CancelEvictionsWithoutHeirs();
     m_sceneStarting = false;
     ChallengeWeakestSlot();
@@ -146,9 +158,20 @@ bool LocalLightStabiliser::HoldOutput(LocalLightInputs& lights)
 
 bool LocalLightStabiliser::TakesFreeSlotBefore(const Entry& entry, const Entry& other)
 {
+    if (SourceDecides(entry.light, other.light))
+        return engine::OutranksBySource(entry.light, other.light);
+    if (entry.reclaimsSlot != other.reclaimsSlot)
+        return entry.reclaimsSlot;
     if (entry.heirToEvictedSlot != other.heirToEvictedSlot)
         return entry.heirToEvictedSlot;
     return entry.smoothedPriority > other.smoothedPriority;
+}
+
+bool LocalLightStabiliser::YieldsSlotBefore(const Entry& entry, const Entry& other)
+{
+    if (SourceDecides(entry.light, other.light))
+        return engine::OutranksBySource(other.light, entry.light);
+    return entry.smoothedPriority < other.smoothedPriority;
 }
 
 LocalLightStabiliser::Entry* LocalLightStabiliser::FindEntry(const LocalPointLight& light, float dt)
@@ -206,6 +229,7 @@ void LocalLightStabiliser::MatchCandidates(const LocalLightCamera& camera, const
             if (!entry)
                 continue;
             entry->enteredAtViewEdge = !CentreInView(candidate, camera);
+            LogSpellEvent(*entry, "added");
         }
         entry->light = candidate;
         entry->priority = priority;
@@ -219,6 +243,11 @@ void LocalLightStabiliser::MatchCandidates(const LocalLightCamera& camera, const
         Entry& entry = m_entries[i];
         if (!entry.present && !PointLightMeetsView(entry.light, camera, kLocalLightViewExitYards))
             entry.outOfView = true;
+        if (entry.slotted && entry.present == entry.reportedAbsent)
+        {
+            entry.reportedAbsent = !entry.present;
+            LogSpellEvent(entry, entry.present ? "captured again" : entry.outOfView ? "outside the view" : "absent");
+        }
     }
 }
 
@@ -236,13 +265,14 @@ void LocalLightStabiliser::AdvanceWeights(float dt)
         }
         const bool shining = entry.present && !entry.evicted;
         entry.weight = shining ? std::min(entry.weight + dt / FadeInSeconds(entry.light), 1.0f)
-                               : std::max(entry.weight - dt / FadeOutSeconds(entry.light), 0.0f);
+                               : std::max(entry.weight - dt / FadeOutSeconds(entry.light, entry.yieldsToSpell), 0.0f);
     }
 }
 
-void LocalLightStabiliser::FillFreeSlots()
+bool LocalLightStabiliser::FillFreeSlots()
 {
     uint32_t slotted = 0;
+    bool spellSlotted = false;
     for (uint32_t i = 0; i < m_count; ++i)
         slotted += m_entries[i].slotted ? 1 : 0;
     while (slotted < kMaxLocalPointLights)
@@ -255,18 +285,148 @@ void LocalLightStabiliser::FillFreeSlots()
                 best = &entry;
         }
         if (!best)
-            return;
-        best->slotted = true;
-        best->evicted = false;
-        best->heirToEvictedSlot = false;
-        best->weight = m_sceneStarting || best->enteredAtViewEdge ? 1.0f : 0.0f;
-        best->challengeCaptures = 0;
+            break;
+        Slot(*best);
+        LogSpellEvent(*best, "slotted in a free slot");
+        spellSlotted = spellSlotted || IsSpell(best->light);
         ++slotted;
-        ++m_activity.admissions;
+    }
+    for (uint32_t i = 0; i < m_count; ++i)
+        m_entries[i].reclaimsSlot = false;
+    return spellSlotted;
+}
+
+void LocalLightStabiliser::Slot(Entry& entry)
+{
+    entry.slotted = true;
+    entry.evicted = false;
+    entry.heirToEvictedSlot = false;
+    entry.weight = entry.reclaimsSlot ? entry.reclaimedWeight : 0.0f;
+    if (m_sceneStarting || entry.enteredAtViewEdge)
+        entry.weight = 1.0f;
+    entry.challengeCaptures = 0;
+    entry.reportedAbsent = false;
+    entry.shone = false;
+    entry.reclaimsSlot = false;
+    entry.holdsYieldedLamp = false;
+    ++m_activity.admissions;
+}
+
+LocalLightStabiliser::Entry* LocalLightStabiliser::LampToDisplace()
+{
+    Entry* lamp = nullptr;
+    for (uint32_t i = 0; i < m_count; ++i)
+    {
+        Entry& entry = m_entries[i];
+        if (!entry.slotted || IsSpell(entry.light))
+            continue;
+        if (!lamp || DisplacedBefore(entry, *lamp))
+            lamp = &entry;
+    }
+    return lamp;
+}
+
+bool LocalLightStabiliser::DisplacedBefore(const Entry& entry, const Entry& other)
+{
+    if (entry.evicted != other.evicted)
+        return !entry.evicted;
+    return entry.smoothedPriority < other.smoothedPriority;
+}
+
+void LocalLightStabiliser::ReleaseLampHeirsBeyondEvictions()
+{
+    uint32_t evictions = 0;
+    uint32_t heirs = 0;
+    for (uint32_t i = 0; i < m_count; ++i)
+    {
+        evictions += m_entries[i].slotted && m_entries[i].evicted ? 1 : 0;
+        heirs += !m_entries[i].slotted && m_entries[i].heirToEvictedSlot ? 1 : 0;
+    }
+    for (; heirs > evictions; --heirs)
+    {
+        Entry* weakest = nullptr;
+        for (uint32_t i = 0; i < m_count; ++i)
+        {
+            Entry& entry = m_entries[i];
+            if (!entry.slotted && entry.heirToEvictedSlot && !IsSpell(entry.light) &&
+                (!weakest || entry.smoothedPriority < weakest->smoothedPriority))
+                weakest = &entry;
+        }
+        if (!weakest)
+            return;
+        weakest->heirToEvictedSlot = false;
+        weakest->challengeCaptures = 0;
     }
 }
 
-uint32_t LocalLightStabiliser::AdoptOrphanedEvictions(const Entry& weakestEvicted, uint32_t orphans)
+bool LocalLightStabiliser::SeatSpells()
+{
+    bool seated = false;
+    for (;;)
+    {
+        Entry* spell = nullptr;
+        for (uint32_t i = 0; i < m_count; ++i)
+        {
+            Entry& entry = m_entries[i];
+            if (!entry.slotted && entry.present && IsSpell(entry.light) &&
+                (!spell || entry.smoothedPriority > spell->smoothedPriority))
+                spell = &entry;
+        }
+        Entry* lamp = spell ? LampToDisplace() : nullptr;
+        if (!lamp)
+            return seated;
+        LogSpellEvent(*spell, "slotted", lamp);
+        Slot(*spell);
+        if (spell->weight <= 0.0f)
+        {
+            spell->holdsYieldedLamp = true;
+            spell->yieldedLampId = lamp->light.nativeId;
+            std::memcpy(spell->yieldedLampPosition, lamp->light.position, sizeof(spell->yieldedLampPosition));
+            spell->yieldedLampWeight = lamp->weight;
+        }
+        lamp->slotted = false;
+        lamp->evicted = false;
+        lamp->yieldsToSpell = false;
+        lamp->weight = 0.0f;
+        lamp->challengeCaptures = 0;
+        ++m_activity.evictions;
+        seated = true;
+    }
+}
+
+const LocalLightStabiliser::Entry* LocalLightStabiliser::YieldedLamp(const Entry& spell) const
+{
+    const Entry* nearest = nullptr;
+    double nearestSquared = 0.0;
+    for (uint32_t i = 0; i < m_count; ++i)
+    {
+        const Entry& entry = m_entries[i];
+        if (entry.slotted || IsSpell(entry.light) || entry.light.nativeId != spell.yieldedLampId)
+            continue;
+        LocalPointLight held;
+        std::memcpy(held.position, spell.yieldedLampPosition, sizeof(held.position));
+        const double distanceSquared = SquaredDistance(entry.light, held);
+        if (!nearest || distanceSquared < nearestSquared)
+        {
+            nearest = &entry;
+            nearestSquared = distanceSquared;
+        }
+    }
+    return nearest;
+}
+
+void LocalLightStabiliser::ReturnYieldedLamps(const Entry* released, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; ++i)
+        if (const Entry* lamp = YieldedLamp(released[i]))
+        {
+            Entry& returning = m_entries[lamp - m_entries];
+            returning.reclaimsSlot = true;
+            returning.reclaimedWeight = released[i].yieldedLampWeight;
+        }
+}
+
+uint32_t LocalLightStabiliser::AdoptOrphanedEvictions(Entry& weakestEvicted, uint32_t orphans)
 {
     uint32_t adopted = 0;
     for (; adopted < orphans; ++adopted)
@@ -276,6 +436,7 @@ uint32_t LocalLightStabiliser::AdoptOrphanedEvictions(const Entry& weakestEvicte
         {
             Entry& entry = m_entries[i];
             if (entry.slotted || !entry.present || entry.heirToEvictedSlot ||
+                engine::OutranksBySource(weakestEvicted.light, entry.light) ||
                 entry.smoothedPriority <= kLocalLightSwapMargin * weakestEvicted.smoothedPriority)
                 continue;
             if (!heir || entry.smoothedPriority > heir->smoothedPriority)
@@ -285,6 +446,7 @@ uint32_t LocalLightStabiliser::AdoptOrphanedEvictions(const Entry& weakestEvicte
             break;
         heir->heirToEvictedSlot = true;
         heir->challengeCaptures = 0;
+        weakestEvicted.yieldsToSpell = weakestEvicted.yieldsToSpell || heir->light.source == LocalLightSource::Spell;
     }
     return adopted;
 }
@@ -293,10 +455,10 @@ void LocalLightStabiliser::CancelEvictionsWithoutHeirs()
 {
     uint32_t evictions = 0;
     uint32_t waitingHeirs = 0;
-    const Entry* weakestEvicted = nullptr;
+    Entry* weakestEvicted = nullptr;
     for (uint32_t i = 0; i < m_count; ++i)
     {
-        const Entry& entry = m_entries[i];
+        Entry& entry = m_entries[i];
         evictions += entry.slotted && entry.evicted ? 1 : 0;
         waitingHeirs += !entry.slotted && entry.present && entry.heirToEvictedSlot ? 1 : 0;
         if (entry.slotted && entry.evicted &&
@@ -328,6 +490,7 @@ void LocalLightStabiliser::CallOffLeastFadedEvictions(uint32_t count)
                 leastFaded = &entry;
         }
         leastFaded->evicted = false;
+        leastFaded->yieldsToSpell = false;
     }
 }
 
@@ -341,7 +504,7 @@ void LocalLightStabiliser::ChallengeWeakestSlot()
         Entry& entry = m_entries[i];
         if (entry.slotted && (entry.evicted || !entry.present))
             ++vacating;
-        else if (entry.slotted && (!weakest || entry.smoothedPriority < weakest->smoothedPriority))
+        else if (entry.slotted && (!weakest || YieldsSlotBefore(entry, *weakest)))
             weakest = &entry;
         if (!entry.slotted && entry.present && entry.heirToEvictedSlot)
             ++waitingHeirs;
@@ -354,6 +517,11 @@ void LocalLightStabiliser::ChallengeWeakestSlot()
         Entry& entry = m_entries[i];
         if (entry.slotted || !entry.present || entry.heirToEvictedSlot)
             continue;
+        if (engine::OutranksBySource(weakest->light, entry.light))
+        {
+            entry.challengeCaptures = 0;
+            continue;
+        }
         if (entry.smoothedPriority > kLocalLightSwapMargin * weakest->smoothedPriority)
             ++entry.challengeCaptures;
         else
@@ -365,13 +533,17 @@ void LocalLightStabiliser::ChallengeWeakestSlot()
     if (!challenger)
         return;
     weakest->evicted = true;
+    weakest->yieldsToSpell = challenger->light.source == LocalLightSource::Spell;
     challenger->challengeCaptures = 0;
     challenger->heirToEvictedSlot = true;
     ++m_activity.evictions;
+    LogSpellEvent(*weakest, "evicted by a stronger spell light");
 }
 
 void LocalLightStabiliser::RemoveSpentEntries()
 {
+    Entry released[kMaxLocalPointLights];
+    uint32_t releasedCount = 0;
     uint32_t kept = 0;
     for (uint32_t i = 0; i < m_count; ++i)
     {
@@ -383,14 +555,22 @@ void LocalLightStabiliser::RemoveSpentEntries()
         {
             if (!entry.outOfView)
                 ++m_activity.fadeOuts;
+            LogSpellEvent(entry, "removed from its slot");
+            if (entry.holdsYieldedLamp && releasedCount < kMaxLocalPointLights)
+                released[releasedCount++] = entry;
+            entry.holdsYieldedLamp = false;
             entry.slotted = false;
             entry.evicted = false;
+            entry.yieldsToSpell = false;
             entry.challengeCaptures = 0;
         }
         if (entry.slotted || entry.present)
             m_entries[kept++] = entry;
+        else
+            LogSpellEvent(entry, "forgotten");
     }
     m_count = kept;
+    ReturnYieldedLamps(released, releasedCount);
 }
 
 void LocalLightStabiliser::WriteOutput(LocalLightInputs& lights)
@@ -411,9 +591,16 @@ void LocalLightStabiliser::WriteOutput(LocalLightInputs& lights)
     }
     for (uint32_t i = 0; i < count; ++i)
     {
-        const Entry& entry = m_entries[order[i]];
-        LocalPointLight light = entry.light;
-        const float fade = EasedFade(entry.weight);
+        Entry& entry = m_entries[order[i]];
+        if (!entry.shone && entry.weight > 0.0f)
+        {
+            entry.shone = true;
+            entry.holdsYieldedLamp = false;
+            LogSpellEvent(entry, "shining");
+        }
+        const Entry* yielded = entry.holdsYieldedLamp ? YieldedLamp(entry) : nullptr;
+        LocalPointLight light = yielded ? yielded->light : entry.light;
+        const float fade = EasedFade(yielded ? entry.yieldedLampWeight : entry.weight);
         for (int channel = 0; channel < 3; ++channel)
             light.uploadedColor[channel] *= fade;
         lights.pointLights[i] = light;
@@ -421,6 +608,25 @@ void LocalLightStabiliser::WriteOutput(LocalLightInputs& lights)
     lights.pointLightCount = count;
     std::memcpy(m_held, lights.pointLights, sizeof(m_held));
     m_heldCount = count;
+}
+
+void LocalLightStabiliser::LogSpellEvent(const Entry& entry, const char* event, const Entry* displaced)
+{
+    if (!IsSpell(entry.light) || !LogEnabled(LogLevel::Debug) || !m_spellLog.Admit(m_lastSeconds, "spell lights"))
+        return;
+    const unsigned id = static_cast<unsigned>(entry.light.nativeId);
+    const float peak =
+        std::max({entry.light.uploadedColor[0], entry.light.uploadedColor[1], entry.light.uploadedColor[2]});
+    if (displaced)
+        VF_LOG_DEBUG("spell light %08X, capture %u at %.3f s: %s, priority %.5f, uploaded peak %.4f, reach %.1f yd; "
+                     "lamp %08X (priority %.5f, weight %.2f) gave up its slot",
+                     id, m_lastFrame, m_lastSeconds, event, entry.smoothedPriority, peak, entry.light.cutoff,
+                     static_cast<unsigned>(displaced->light.nativeId), displaced->smoothedPriority, displaced->weight);
+    else
+        VF_LOG_DEBUG("spell light %08X, capture %u at %.3f s: %s, priority %.5f, uploaded peak %.4f, reach %.1f yd, "
+                     "weight %.2f",
+                     id, m_lastFrame, m_lastSeconds, event, entry.smoothedPriority, peak, entry.light.cutoff,
+                     entry.weight);
 }
 
 void LocalLightStabiliser::LogActivity(double seconds)

@@ -2,6 +2,7 @@
 /build/
 /harness-out/
 /learning/
+/tests/
 
 *.log
 notes.txt

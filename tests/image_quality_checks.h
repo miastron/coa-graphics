@@ -10,6 +10,7 @@ constexpr int kFlatProbeInset = 40;
 constexpr D3DCOLOR kOutsideColour = D3DCOLOR_XRGB(200, 40, 40);
 constexpr float kHalfSharpening = 0.5f;
 constexpr float kFullSharpening = 1.0f;
+constexpr float kFaintSharpening = 0.01f;
 constexpr int kFlatTolerance = 1;
 constexpr int kSteeperRampAtLeast = 2;
 constexpr int kStairDark = 32;
@@ -206,16 +207,21 @@ bool SameImage(const Image& a, const Image& b)
 void CheckSharpening(Harness& h, const D3DVIEWPORT9& world)
 {
     const SharpenedFrame off = RenderSharpenedFrame(h, world, 0.0f, true);
+    const SharpenedFrame faint = RenderSharpenedFrame(h, world, kFaintSharpening, true);
     const SharpenedFrame half = RenderSharpenedFrame(h, world, kHalfSharpening, true);
     const SharpenedFrame full = RenderSharpenedFrame(h, world, kFullSharpening, true);
     const SharpenedFrame withoutWorld = RenderSharpenedFrame(h, world, kFullSharpening, false);
     const SharpenedFrame offAgain = RenderSharpenedFrame(h, world, 0.0f, true);
-    std::printf("     soft edge steepest step: off %d, sharpening 0.5 %d, 1 %d; draws %u %u %u, without a world %u, "
-                "state \"%s\"\n",
-                SteepestStep(off.image, world), SteepestStep(half.image, world), SteepestStep(full.image, world),
-                off.Draws(), half.Draws(), full.Draws(), withoutWorld.Draws(), full.status.state);
+    std::printf("     soft edge steepest step: off %d, sharpening 0.01 %d, 0.5 %d, 1 %d; draws %u %u %u, without a "
+                "world %u, state \"%s\"\n",
+                SteepestStep(off.image, world), SteepestStep(faint.image, world), SteepestStep(half.image, world),
+                SteepestStep(full.image, world), off.Draws(), half.Draws(), full.Draws(), withoutWorld.Draws(),
+                full.status.state);
+    Check(SteepestStep(faint.image, world) <= SteepestStep(off.image, world) + 1 &&
+              SteepestStep(full.image, world) >= SteepestStep(off.image, world) + kSteeperRampAtLeast,
+          "sharpening 0.01 is all but invisible while 1 is plainly sharper, the strength starts from nothing");
     Check(half.Draws() == 1 && full.Draws() == 1 && full.status.drawn &&
-              SteepestStep(half.image, world) >= SteepestStep(off.image, world) + kSteeperRampAtLeast &&
+              SteepestStep(half.image, world) > SteepestStep(off.image, world) &&
               SteepestStep(full.image, world) > SteepestStep(half.image, world),
           "sharpening at the frame end steepens a soft edge in the world viewport, more at 1 than at 0.5");
     Check(FlatAreasKept(full.image, world) && OutsideKept(full.image, world),

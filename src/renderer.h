@@ -118,6 +118,7 @@ private:
         uint32_t directColor;
         float toLightInView[3];
         const WorldShadowInputs* clientShadows;
+        bool spellLights;
     };
 
     template <typename Passes>

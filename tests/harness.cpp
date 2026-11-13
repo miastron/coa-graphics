@@ -3150,6 +3150,7 @@ void CheckLogRefusesASecondWriter()
 #include "image_quality_checks.h"
 #include "surface_light_area_checks.h"
 #include "surface_light_checks.h"
+#include "spell_surface_checks.h"
 #include "target_arrow_checks.h"
 
 void CheckFirstColumnIsFogged(const Image& transmittance, const D3DVIEWPORT9& world)
@@ -3956,6 +3957,8 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(surface_light_checks::CheckSurfaceLightsFadeOutInDaylight(h));
     RUN_GROUP(surface_light_checks::CheckSurfaceLightsAreDrawnOnlyWhereTheyReach(h));
     RUN_GROUP(surface_light_checks::CheckGodRaysTakeTheirSceneFromTheCompositeCopy(h));
+    RUN_GROUP(spell_surface_checks::CheckThePurpleShieldLightsTheNightGround(h, outDir));
+    RUN_GROUP(spell_surface_checks::CheckTheLoggedShieldShowsPurpleOnGrassAndPaleGround(h, outDir));
     RUN_GROUP(authored_noise::CheckRendererDrawsStormNoise(h));
     RUN_GROUP(authored_noise::CheckRendererDrawsLitStormNoise(h));
     RUN_GROUP(runtime_cost::CheckFrameSummaryLogsClassicExtras(h));

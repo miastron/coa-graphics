@@ -964,11 +964,11 @@ void CheckSpellLightsIgnoreTheLampSettings()
     Config spellSurfaces;
     spellSurfaces.surfaceLights = 0.0f;
     spellSurfaces.spellSurfaceLights = 0.75f;
-    Check(LocalLightSurfaceStrength(spellSurfaces, spell) == 0.75f &&
+    Check(LocalLightSurfaceStrength(spellSurfaces, spell) == kSpellSurfaceLightGain * 0.75f &&
               LocalLightSurfaceStrength(spellSurfaces, lamp) == 0.0f && defaults.spellSurfaceLights == 0.5f &&
               defaults.surfaceLights == 1.0f,
-          "SpellSurfaceLights sets how strongly spell lights light surfaces and SurfaceLights how strongly lamps "
-          "do; spells start at 0.5 and lamps at 1");
+          "SpellSurfaceLights sets how strongly spell lights light surfaces, times the spells' surface gain, and "
+          "SurfaceLights how strongly lamps do; spells start at 0.5 and lamps at 1");
 
     float lightOnSurfaces[2] = {};
     const float spellIntensities[2] = {0.5f, 2.0f};

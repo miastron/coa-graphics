@@ -28,6 +28,12 @@ static const float kShadowedGroundShare = 0.7;
 static const float kLightThatUndoesShadow = 0.1;
 static const float kSteepestGround = 0.5;
 static const float kFlatGround = 0.8;
+static const int kSurfaceLightShapeFirstTexel = 24;
+static const float kSpellAlbedoChroma = 0.0;
+static const float kSpellFacingOnThinSurfaces = 0.6;
+static const float kThinSurfaceSpan = 6;
+static const float kThinSurfaceDepthStep = 0.03;
+static const float3 kLuminanceWeights = float3(0.2126, 0.7152, 0.0722);
 static const float2 kCharacterMapFade = float2(-3.4482758, 3.41379309);
 static const float2 kFarMapFade = float2(-11.1111107, 11);
 static const int kCharacterShadowMap = 0;
@@ -56,6 +62,11 @@ bool DrawsToSceneTexture()
 bool KeepsUnlitPixels()
 {
     return cSurfaceLight.w > 0.5;
+}
+
+bool SpellLightsPresent()
+{
+    return cSurfaceToLight.w > 0.5;
 }
 
 bool CharacterShadowMapPresent()
@@ -170,6 +181,20 @@ float3 SurfaceNormal(float2 pixel, float3 centre)
     return dot(normal, centre) > 0 ? -normal : normal;
 }
 
+float DepthBehind(float2 pixel, float2 span, float centreDepth)
+{
+    float before = LinearDepth(SampleDepth(sDepth, pixel - span));
+    float after = LinearDepth(SampleDepth(sDepth, pixel + span));
+    return min(before, after) - centreDepth;
+}
+
+float ThinSurface(float2 pixel, float centreDepth)
+{
+    float behind = max(DepthBehind(pixel, float2(kThinSurfaceSpan, 0), centreDepth),
+                       DepthBehind(pixel, float2(0, kThinSurfaceSpan), centreDepth));
+    return saturate(behind / (kThinSurfaceDepthStep * centreDepth));
+}
+
 float Facing(float3 normal, float3 direction)
 {
     return saturate((dot(normal, direction) + kFacingWrap) / (1 + kFacingWrap));
@@ -191,6 +216,40 @@ float3 PointLightOnSurface(int index, float3 position, float3 normal)
     return colour * falloff * boundaryFade * Facing(normal, toLight * inverseDistance);
 }
 
+float4 SurfaceLightShape(int index)
+{
+    return LocalLightParameter(kSurfaceLightShapeFirstTexel + index);
+}
+
+bool LitBySpell(float4 shape)
+{
+    return shape.x > 0.5;
+}
+
+float SpellHalfLightDistance(float4 shape)
+{
+    return shape.y;
+}
+
+float SpellFalloff(float lightDistance, float reach, float halfLightDistance)
+{
+    float inside = saturate(1 - lightDistance * lightDistance / (reach * reach));
+    return inside * inside / (1 + lightDistance / halfLightDistance);
+}
+
+float3 SpellLightOnSurface(int index, float3 position, float3 normal, float thin, float halfLightDistance)
+{
+    float4 positionRadius = LocalLightParameter(index * 3);
+    float3 toLight = positionRadius.xyz - position;
+    float distanceSquared = max(dot(toLight, toLight), 1e-6);
+    [branch] if (distanceSquared >= positionRadius.w * positionRadius.w)
+        return 0;
+    float lightDistance = sqrt(distanceSquared);
+    float facing = max(Facing(normal, toLight / lightDistance), thin * kSpellFacingOnThinSurfaces);
+    float3 colour = LocalLightColour(index) * LocalLightSurfaceStrength(index);
+    return colour * SpellFalloff(lightDistance, positionRadius.w, halfLightDistance) * facing;
+}
+
 float Brightest(float3 colour)
 {
     return max(colour.r, max(colour.g, colour.b));
@@ -207,6 +266,16 @@ float3 EstimatedAlbedo(float3 sceneLinear, float3 skyLight, float ground)
     float3 albedo = sceneLinear / skyLight;
     float explainedByTheSky = 1 - smoothstep(kWhitestSurface, kAlreadyLitSurface, Brightest(albedo));
     return min(albedo, kMaxEstimatedAlbedo) * lerp(explainedByTheSky, 1, ground);
+}
+
+float3 AlbedoUnderSpells(float3 albedo)
+{
+    return lerp(dot(albedo, kLuminanceWeights), albedo, kSpellAlbedoChroma);
+}
+
+float3 AlbedoUnderTheLights(float3 albedo, float3 light, float3 spellLight)
+{
+    return lerp(albedo, AlbedoUnderSpells(albedo), spellLight / max(light, kSmallestScene));
 }
 
 float LightAlreadyShown(float3 sceneLinear, float3 skyLight)
@@ -245,9 +314,20 @@ float4 main(float2 pixelIndex : VPOS) : COLOR0
     if (length(position) > SurfaceLightReach())
         return Unlit(scene);
     float3 normal = SurfaceNormal(pixel, position);
-    float3 light = 0;
+    float thin = 0;
+    [branch] if (SpellLightsPresent())
+        thin = ThinSurface(pixel, position.z);
+    float3 lampLight = 0;
+    float3 spellLight = 0;
     [loop] for (int index = 0; index < LocalLightCount(); ++index)
-        light += PointLightOnSurface(index, position, normal);
+    {
+        float4 shape = SurfaceLightShape(index);
+        [branch] if (LitBySpell(shape))
+            spellLight += SpellLightOnSurface(index, position, normal, thin, SpellHalfLightDistance(shape));
+        else
+            lampLight += PointLightOnSurface(index, position, normal);
+    }
+    float3 light = lampLight + spellLight;
     if (Brightest(light) < kFaintestLight)
         return Unlit(scene);
     float3 sceneLinear = pow(max(scene.rgb, kSmallestScene), kDisplayGamma);
@@ -257,6 +337,6 @@ float4 main(float2 pixelIndex : VPOS) : COLOR0
     float3 surfaceLight = light * SurfaceLightStrength();
     float3 added = SoftlyAddedLight(LightAlreadyShown(sceneLinear, skyLight), surfaceLight);
     float3 lit = ShadowLiftedScene(sceneLinear, skyLight, clientShadowShade, surfaceLight) +
-                 EstimatedAlbedo(sceneLinear, skyLight, ground) * added;
+                 AlbedoUnderTheLights(EstimatedAlbedo(sceneLinear, skyLight, ground), light, spellLight) * added;
     return float4(pow(saturate(lit), 1 / kDisplayGamma), 1);
 }

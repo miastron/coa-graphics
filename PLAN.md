@@ -6,7 +6,8 @@ behaviour; figures come from the Radeon 780M harness (native D3D9 or the owner's
 the owner's verdict on its look is pending, Phase 1), the surface-light rectangle (`5cc13f1`) and the soft sum and
 shadow lift under lamps (`d382061`, seen working in game 2026-11-11), the stencil composite (`13028ab`). Committed,
 not installed: the Phase 3 transfer sheet (`24fcad9`, harness only). Phase 3 step 2, relative light strengths
-(`5a745bb`, `a350256`), is installed and the owner saw it working in game on 2026-11-12.
+(`5a745bb`, `a350256`), is installed and the owner saw it working in game on 2026-11-12. Installed, not committed: the
+spell-light work of 2026-11-12/13 (Phase 3, "Spell lights on surfaces"); played once, spells and lamps fight for slots.
 
 ## Rules for every item
 
@@ -211,11 +212,82 @@ Why, from reading both sources (`..\coa-graphics-similar projects\Lumenveil\engi
 Steps (each a look change: harness image before and after, then the owner's eyes at the same spot):
 1. The sheet's spell-light measurements (purple light, 1/3/6 yd) are the "before"; a one-spot scene under the logged
    night light (ambient `FF122636`, direct `FF40546A`) at the owner's settings can be added if the sheet's is not close.
-2. `SpellSurfaceLights` no longer rides on `SpellLightIntensity` (with step 2 of the phase).
-3. A surface falloff of its own for spell lights, gentler than the fog's.
-4. Albedo chroma kept in part, as Lumenveil does: spells first; whether lamps take it too is the owner's call.
-5. A floor under the facing on grass and other thin surfaces.
-6. Shadows from the depth trace (6.2 item 2).
+2. `SpellSurfaceLights` no longer rides on `SpellLightIntensity` (with step 2 of the phase). Done.
+3. A surface falloff of its own for spell lights, gentler than the fog's. Built, installed, uncommitted.
+4. Albedo chroma kept in part, as Lumenveil does. Built for spells only (the owner's decision: lamps keep their look),
+   then set to none after the owner's first look. Built, installed, uncommitted.
+5. A floor under the facing on grass and other thin surfaces. Built, installed, uncommitted.
+6. Shadows from the depth trace (6.2 item 2). Not started.
+
+**Built 2026-11-12/13 (installed in `C:\Warcraft\WoW-Base`, not committed; harness checks pass, played once):**
+- **Surface look, spells only** (`vf_surface_lights.hlsl`): falloff `inside^2 / (1 + d/h)`, `inside = saturate(1 -
+  d^2/R^2)`, read from a fourth shape texel per light; facing at least `kSpellFacingOnThinSurfaces = 0.6` on thin
+  surfaces (a fixed 6-pixel depth span, so it depends on resolution); `kSpellAlbedoChroma` 0.5 then 0 (the light's
+  own colour, not the green of the grass); `kSpellSurfaceLightGain` 6 then 12 (`fog_model.h`). 593 instruction
+  slots, 11 temporaries. The surface-light rectangle follows the new falloff.
+- **The spell delay** (the owner: "about a full second", "just looks broken"). Cause, read from code and reproduced
+  in the harness: the 8 slots are always full of the client's lamps, ranked by the light reaching the camera, so the
+  shield on the character at 14.7 yd ranked like a lamp 54 yd away; a spell had to beat the weakest lamp by 1.5x on 3
+  captures and then wait out the lamp's 1.0 s fade, and lost the slot again as the character moved (the on/off the
+  owner saw). First fix (an evicted lamp fades in 0.15 s when a spell replaces it): 1.1 s to 0.25 s, still too slow.
+  Second fix, **spells first**: spells outrank every lamp (`engine::OutranksBySource`), take the weakest lamp's slot on
+  the first capture and shine within about one frame; a displaced lamp stays until the spell has weight and comes
+  back if the spell vanishes first. `LogLevel=2` logs each spell light's transitions.
+- **Lumenveil comparison:** it avoids the fight because its effect lights have slots of their own (up to 12), rise in
+  0.1 s and fall in 0.3 s, intensity up to 2.5, reach 6-24 yd (`effect_lights.h`, `lamp_selection.h`).
+
+**Played 2026-11-13 (owner, Goldshire; `CoAGraphics.log` 11:51-11:53):** the shield lights faster and purpler, but
+spells and lamps now fight for the light, most visibly in Goldshire. The log says why: 80 distinct glowing models took
+a slot 165 times in about two minutes; 111 of them reach under 1 yd and 44 more 1-3 yd (peak 0.02-0.3, against about
+0.9 for the shield); 6 reach over 6 yd. These are likely NPC hand glows, candles and ambient particles, since the
+collector reads any additive glow on a model, not only spells. Under "spells first" each one displaces a lamp that
+lights a street, and the lamp comes back when the speck goes.
+
+**Next: spell slots of their own (agreed with the owner 2026-11-13; unbuilt).**
+1. **Lamps keep all 8 slots.** Spells and effects get a separate set, so a spell can never displace a lamp. This
+   replaces "spells first" between lamps and spells; the instant seating and fades stay inside the spell set.
+2. **Ranked by the light reaching the player's character,** not the camera, and not by who cast it (the collector
+   cannot tell). Self-buffs and anything hitting the character win; a fireball 10 yd away still beats a small glow at
+   the character's feet. Missiles need nothing extra: a missile in flight is a glowing model, ranked frame by frame.
+3. **A minimum size** for a spell slot, about 1.5-2 yd of reach (tune from a log); in the Goldshire log this alone
+   removes about 90% of the candidates.
+4. **Tunable count, `SpellLightSlots`, 0 to a maximum fixed at build** (the shaders and the light texels must reserve
+   it; check 8 fits, `kSurfaceLightShapeFirstTexel` moves). 0 = spell lights off; lamps are never touched whatever the
+   value. Default 4. The performance preset of step 5 picks it (for example Performance 2, default 4, High 6-8).
+5. **Measure the cost before choosing the default.** Empty slots cost nothing: every loop runs to the uploaded count.
+   Lit, the estimate from lamp-sized lights is 0.2-0.9 ms each (780M, 1080p), so 4 lit about 1-3.5 ms in the worst
+   case; spell lights are smaller, the march only evaluates a light along the part of each ray its sphere covers, so
+   real figures should be lower. Unmeasured; a harness scene with 0, 2, 4, 6 and 8 lit spell lights near the camera
+   (`flood8`-style, lit rows) settles it.
+6. **Option, if the cost is too high: spell lights on surfaces only, not in the fog.** Saves the march and composite
+   share. The look: the pool on the ground and grass stays; the glow in the air around the spell (the halo, like
+   headlights in fog) goes, which shows most at night and in thick fog; the spell model's own particles still glow, as
+   the client draws them. A harness image of both, side by side, before deciding.
+7. **Cheaper fog for small lights (to investigate with the measurement):** a closed-form glow per light for spells
+   (constant density across a small sphere, no shadows: one evaluation per pixel per light instead of per march step);
+   Phase 4 item 3 (lit variants only inside the lights' rectangle); Phase 7 item 1 (froxels compute the lights once per
+   cell instead of per pixel and step).
+
+Open from the review of this work: the candidate pool size follows `SpellLightIntensity`; hue wash at high
+`SpellSurfaceLights`; a few weak harness checks; `vfog_harness --filter spell` fails "a spell light lights the ground
+... exactly as before" on HEAD too (filter order; the full run passes).
+
+### Fog near the character (owner's question, 2026-11-13; waiting on a screenshot)
+
+The owner: fog should be nearly zero around the character, with visibility falling quickly past some range, more or
+less with density. Real fog is as dense next to you as far away; near things look clear because little fog lies
+between, and that is how ours works already (transmittance by distance). From `fog_model.cpp`: the haze layer starts
+at the camera but is thin; the ground fog starts 12 yd out (`kGroundStart`); the distance fog starts where the
+client's fog starts. Every start is measured from the **camera**, so with the camera zoomed out 15-20 yd the
+character already stands inside the ground fog. Making the fog thinner near the character saves no spell-light cost:
+the march evaluates each light at each step whatever the density.
+
+Open, until the owner sends a screenshot of a spot that looks too foggy close up:
+- What is seen there: fog density, light halos in the air (local lights' scattering), or the ground fog reached by a
+  zoomed-out camera?
+- If the last: measure the ground-fog start from the character instead of the camera (a look change everywhere; sheet
+  before and after).
+- Should density stop moving the clear range below some distance, as the owner suggests?
 
 ## Phase 4. Cheap performance
 
@@ -301,6 +373,33 @@ for crash dumps.
    (`dcl_color v2`); darken toward the root. No pixel cost.
 3. **Caustics on shallow water beds [R].** The water pass already reads the refracted scene and has the FFT slope maps;
    brighten the bed by the slopes' convergence, faded by depth and absorption. One or two more taps.
+4. **Sharpening fades with distance (owner's idea, 2026-11-13; unbuilt).** The filter (`vp_sharpen.hlsl`) is CAS on a
+   3×3 screen neighbourhood and knows nothing about distance, so far terrain and tree lines are sharpened as hard as
+   a wall at arm's length, and distant detail is sub-pixel noise that comes out crunchy. The strength curve was fixed
+   first (`Sharpening` now starts from nothing and reaches the old maximum at 1; the old minimum is about 0.6).
+   Agreed design: no new settings, constants in the shader, tuned by eye in game. `weight = −s·fade/5`,
+   `fade = lerp(1, 0.3·s², smoothstep(30, 150, viewZ))` with `viewZ` in yards, so the slider also lowers the far
+   floor (at 0.5 the far floor is 7.5% of the near strength; at 1, 30%). Cost estimate: one point-sampled depth read
+   and about ten instructions per pixel on a pass that already reads nine colours (not measured). Without the fog
+   there is no depth texture, so the pass would keep sharpening everywhere at full strength (owner chose this).
+   **Why it was parked: the depth is not there at frame end.** `ImageQualityAtFrameEnd` runs from `vf_on_frame_end`
+   (`hooks.cpp`), after the interface has drawn, and the client clears the whole depth buffer while drawing 3D
+   portraits and model frames (`CSimpleModel.cpp:477` `GxSceneClear(GxBufferBit_Depth, ...)`, `PortraitButton.cpp`,
+   `CGxDeviceD3d::SceneClear` clears the full buffer, not a rectangle). Without game MSAA the INTZ texture is the
+   client's live depth surface (`FogDevice::Depth()` returns `m_depthTexture` when `m_clientDepth` is null), so any
+   frame with a portrait or model would read the world as beyond the far plane and fade the whole picture. With MSAA
+   the INTZ is a copy refreshed at fog or water time and holds the world depth; a refresh at frame end would copy
+   the cleared buffer (`Clear(ZBUFFER)` sets `m_depthWrittenSinceRefresh`), so it must not be called there.
+   Options: (1) capture depth at world done into a private R32F texture with one extra full-screen pass (a
+   `StretchRect` cannot copy INTZ without MSAA), only while `Sharpening` > 0 and fog depth exists; the sharpen pass
+   samples that copy; recommended, correct with and without MSAA. (2) Move the sharpen pass to world done, before the
+   interface: no copy, but it moves where sharpening sits in the frame and anything drawn after the world render
+   would no longer be sharpened. (3) Fade only under game MSAA: poor fit, since sharpening matters most without it.
+   Plumbing notes: `cDepthToViewZ` (c3) comes from `MapWorldDepth(proj, vp)` in `renderer.cpp` using
+   `FrameInputs::glProjection`, which `EnhanceImage` does not have; the INTZ covers the whole back buffer, so the
+   sample UV is `(pixel + 0.5) / depthSize`, not the viewport-relative `ImageUv`; `vp_image.hlsli` uses c0..c2 and the
+   settings register c2 carries only `.x`. Harness check: render an edge against a depth texture of known depths and
+   compare the steepest step near and far, and with no depth.
 
 ### 6.2 Ambient occlusion and light occlusion
 
@@ -448,7 +547,9 @@ st0ny-dev port (`PLAN-LUXVELUM.md`) with the Outland and Northrend region fog (b
 ## Open questions
 
 - Does the owner give the go-ahead for the `hooks.cpp` split before the visual work (Phase 5)?
-- Spell lights on surfaces (Phase 3): should lamps take the new albedo chroma and falloff too, or spells only?
+- Spell slots (Phase 3): maximum `SpellLightSlots` and its default, after the cost measurement; surfaces-only spell
+  lights if the fog share is too high (owner's eyes on the side-by-side image).
+- Fog near the character (Phase 3): what the owner sees close up; waits on a screenshot.
 - Phase 3 step 4: may `Exposure`, the region density keys and `Ambient` be retired now, given the sheet shows them dead
   or duplicate? Is "fog effects at their own distance" the owner's name for `TransparentFog`?
 - Which settings does the owner re-tune most, if not the light strengths?

@@ -20,6 +20,24 @@ void LogSetLevel(int level);
 bool LogEnabled(LogLevel level);
 void LogWrite(LogLevel level, const char* fmt, ...);
 
+class LogLineBudget
+{
+public:
+    LogLineBudget(unsigned linesPerWindow, double windowSeconds)
+        : m_linesPerWindow(linesPerWindow), m_windowSeconds(windowSeconds)
+    {
+    }
+    bool Admit(double seconds, const char* topic);
+
+private:
+    unsigned m_linesPerWindow;
+    double m_windowSeconds;
+    double m_windowStart = 0.0;
+    unsigned m_used = 0;
+    unsigned m_dropped = 0;
+    bool m_started = false;
+};
+
 #define VF_LOG_ERROR(...) LogWrite(LogLevel::Error, __VA_ARGS__)
 #define VF_LOG_INFO(...) LogWrite(LogLevel::Info, __VA_ARGS__)
 #define VF_LOG_DEBUG(...) LogWrite(LogLevel::Debug, __VA_ARGS__)

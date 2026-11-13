@@ -12,6 +12,7 @@ constexpr double kQuarterTurn = kHalfTurn / 2.0;
 constexpr double kSteepestTangent = 1e6;
 constexpr double kFaintnessMargin = 0.95;
 constexpr double kPixelMargin = 1.0;
+constexpr int kReachBisections = 40;
 
 struct TangentRange
 {
@@ -100,12 +101,44 @@ uint32_t LightsOnSurfaces(const SurfaceLight* lights, uint32_t count)
 }
 }
 
+float SpellHalfLightDistance(float reach)
+{
+    return reach * kSpellHalfLightShareOfReach;
+}
+
+float SpellSurfaceFalloff(float distance, float reach)
+{
+    if (!(reach > 0.0f) || distance >= reach)
+        return 0.0f;
+    const float inside = 1.0f - distance * distance / (reach * reach);
+    return inside * inside / (1.0f + distance / SpellHalfLightDistance(reach));
+}
+
+namespace
+{
+float SpellSurfaceReach(const SurfaceLight& light, double peak, double tooFaint)
+{
+    if (!(peak * SpellSurfaceFalloff(0.0f, light.cutoff) > tooFaint))
+        return 0.0f;
+    double lit = 0.0;
+    double unlit = light.cutoff;
+    for (int i = 0; i < kReachBisections; ++i)
+    {
+        const double middle = 0.5 * (lit + unlit);
+        (peak * SpellSurfaceFalloff(static_cast<float>(middle), light.cutoff) > tooFaint ? lit : unlit) = middle;
+    }
+    return static_cast<float>(unlit);
+}
+}
+
 float SurfaceLightRadius(const SurfaceLight& light, uint32_t lightsOnSurfaces)
 {
     const double peak = PeakColour(light) * light.strength;
     if (!(peak > 0.0) || lightsOnSurfaces == 0)
         return 0.0f;
     const double tooFaintAlone = kFaintestSurfaceLight * kFaintnessMargin / lightsOnSurfaces;
+    if (light.spell)
+        return SpellSurfaceReach(light, peak, tooFaintAlone);
     return std::min(light.cutoff, engine::DistanceWhereAttenuationReaches(light.attenuation, peak / tooFaintAlone));
 }
 
