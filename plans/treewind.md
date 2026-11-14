@@ -1,4 +1,4 @@
-# PLAN-TREEWIND
+# Tree wind plan
 
 Status (2026-10-24): tried, not shipped, reverted. Nothing here ran successfully in the game. Everything below was
 built and passed the harness; the one in-game run faulted (see "What happened").
@@ -108,5 +108,5 @@ the corrected absolute pointer.
 ## Restoring the work
 
 The change touched `src/tree_wind.{h,cpp}`, `src/hooks.{h,cpp}`, `src/config.{h,cpp}`, `src/settings_panel.cpp`,
-`CoAGraphics.ini`, `README.md` and `tests/tree_wind_checks.h`. It was never committed; this file holds the design
+`CoAGraphics.ini`, `docs/wind.md` and `tests/tree_wind_checks.h`. It was never committed; this file holds the design
 and the code outline above, which is enough to rebuild it.

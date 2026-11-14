@@ -1,9 +1,9 @@
 # Spell lights
 
-**Spell lights on surfaces** (Phase 3, owner's request of 2026-11-10: a purple shield lit Lumenveil's ground and grass
-as a wide purple pool at night, ours left them dark green). Lamps keep the path above unchanged (owner's decision:
-spells only). Each light slot has a fourth texel in the light texture (texel 48 + slot, after the sixteen lights' three;
-24 + slot before spells had slots of their own):
+**Spell lights on surfaces** ([Phase 3](../plans/spell-lights.md), owner's request of 2026-11-10: a purple shield lit
+Lumenveil's ground and grass as a wide purple pool at night, ours left them dark green). Lamps keep the path above
+unchanged (owner's decision: spells only). Each light slot has a fourth texel in the light texture (texel 48 + slot,
+after the sixteen lights' three; 24 + slot before spells had slots of their own):
 `x` marks a spell, `y` carries its half-light distance. A spell's light on a surface is
 `colour · strength · (1 - d²/R²)² / (1 + d/h) · facing`, with `R` the light's sphere (19.4 yd for the logged shield,
 whose attenuation 1, 0, 0.1575 puts 1/64 at 20 yd) and `h = R/4`; at 6 yd it keeps about half of its light at 2 yd,

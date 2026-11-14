@@ -1,7 +1,7 @@
 # Documentation
 
 The [project README](../README.md) is the overview. These files hold the design and the reverse-engineering evidence;
-read only the one you need. Plans are in [../plans](../plans/README.md).
+read only the one you need. The roadmap is [PLAN.md](../PLAN.md); its large items are in [plans](../plans/).
 
 | File | Covers | Modules |
 |---|---|---|

@@ -1,4 +1,4 @@
-# PLAN-LUXVELUM
+# LuxVelum port plan
 
 Status (2026-11-05): everything the owner approved is done and committed on main, group 1 to 3, the small items and
 7337c37 included ("Do it all", after the stabiliser, fog data and mask ports). Nothing here has been seen in game, and
@@ -14,7 +14,7 @@ cheaper-model agents triaged the commits after that against our code; the verdic
 from the ports themselves.
 
 - One commit per LuxVelum commit (a few closely tied pairs are one), each with a harness check that fails without the
-  change, the README and `ctest -R "comments|format|evidence"` kept green. The message ends with "Ported from LuxVelum
+  change, the docs and `ctest -R "comments|format|evidence"` kept green. The message ends with "Ported from LuxVelum
   st0ny-dev <hash>".
 - Harness checks only; nothing here has been seen in game unless it says so.
 - Run the harness under DXVK (see the baseline in `PLAN.md` Phase 5 and the memory notes): the native Radeon 780M
@@ -22,7 +22,7 @@ from the ports themselves.
   of the full DXVK run after group 1: 1617 passes and 3 failures, all 4x multisampling checks.
 - `--filter` matches the call text of `RUN_GROUP(...)`; a broad substring pulls in unrelated groups, which then run out
   of order and can flake.
-- Verify client addresses against the 12340 image and wowdecomp before relying on them, and name them in `README.md`
+- Verify client addresses against the 12340 image and wowdecomp before relying on them, and name them in `docs/`
   (the `evidence` check enforces it).
 
 ## Done (committed on main 2026-11-05)
@@ -60,7 +60,7 @@ as the shader the renderer draws.
 ## Group 2 (fixes that need an in-game look)
 
 Done (committed on main 2026-11-05), the light stabiliser set, in LuxVelum's order. Our stabiliser was LuxVelum's
-parent plus our spell-light fade (`FadeSeconds`), so the source and test patches applied as they were; the README text
+parent plus our spell-light fade (`FadeSeconds`), so the source and test patches applied as they were; the docs text
 was adapted to our bullets. Each check fails on the commit before it. The tests are CPU-only and run natively:
 `vfog_harness --scene cpu --filter local_light_stabiliser`. Still to be seen in game: lamps that flicker in and out of
 the client's table, a fast spell light, a lamp-lit street while turning the camera.
@@ -95,7 +95,7 @@ its branch tip and no later commit changed the file; the 625 Classic lights, 508
 layers, 18 zone lights and the grading curves are identical to the previous file record by record (only the generated
 part differs, plus the copy light and two zone outlines); the eight data checks (ground fog height, no noise, sunless
 skies, landmarks, sun-keeping copy, Hellfire's clear sky) failed with the previous file and pass with this one; the
-full DXVK run gives 1644 passes and only the known 4x multisampling failures. The README says the converted counts and
+full DXVK run gives 1644 passes and only the known 4x multisampling failures. docs/classic-fog-data.md says the converted counts and
 shares are upstream's and were not re-measured here. To revisit: extract Light, LightIntBand, LightFloatBand,
 LightParams and LightSkybox from the client's MPQs (a small MPQ reader in Python would do) and run
 `tools/convert_client_lights.py` on the shipped file; that gives data for the owner's own client, which may differ
@@ -119,7 +119,7 @@ Each is a look or default change taken from upstream's testers; none was played 
   own character is excluded: the mask writes a second share with an upright cylinder around the camera's focus counted
   as open, and both composites draw no rays on its pixels. The focus is `0xCD7778`, `World::s_currentWorldPos`, the
   position the world update gets (the followed unit's, else the camera's); bytes and callers checked in the 12340
-  image and wowdecomp and recorded in `README.md`. It differs from `DNInfo.m_playerPos` (our `ReadActivePlayerPosition`)
+  image and wowdecomp and recorded in `docs/`. It differs from `DNInfo.m_playerPos` (our `ReadActivePlayerPosition`)
   on a vehicle. Evidence: the open sky changed by 40.5/255 without the shaft pass and by 0/255 with it, the character
   by up to 114/255 without the exclusion and by 0/255 with it. The sun's projection moved into `light_on_screen` with
   its check. A second ray target needs two render targets; without them the character casts shafts and the log says so.

@@ -24,8 +24,8 @@ From the minimum and maximum of the 3×3 neighbourhood, `w = −Sharpening·sqrt
 stay as they are, and edges that already have contrast are sharpened less than soft ones. The strength starts from
 nothing: the earlier `lerp(8, 5, Sharpening)` gave 0.01 about 63% of the weight at 1, so any value looked fully on; the
 old minimum now sits at about 0.6. The filter looks at screen pixels only, so what is far away is sharpened as hard as
-what is close (see PLAN.md, Phase 6.1, for the distance fade left for later). A frame without a world render is left
-alone. With all three off, nothing is drawn and the textures are released.
+what is close (see [plans/visuals.md](../plans/visuals.md), 6.1, for the distance fade left for later). A frame without
+a world render is left alone. With all three off, nothing is drawn and the textures are released.
 
 **Bloom.** With `Bloom` above 0, the copy is also reduced to five levels at 1/2 to 1/32 of the viewport, in
 `D3DFMT_A16B16G16R16F` where the device filters and blends it (`D3DFMT_A8R8G8B8` otherwise). The first level keeps the

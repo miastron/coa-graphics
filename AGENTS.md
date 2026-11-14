@@ -83,6 +83,8 @@ file covers which module, so read only the file you need.
 - `tools/` — the Classic fog, client light and Forever water data converters, `extract_client_tables.py` (the client's
   `DBFilesClient` tables out of its MPQ archives, in the client's own archive order), `make_transfer_contexts.py` (the
   sheet's contexts from those tables) and the comment check.
+- `docs/` — the design and evidence by topic; `docs/README.md` maps each file to its modules. `PLAN.md` — the roadmap;
+  `plans/` — its large items. `README.md` — the overview for players.
 
 ## Build environment gotchas (Windows)
 
