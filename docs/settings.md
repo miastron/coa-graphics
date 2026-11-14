@@ -2,7 +2,7 @@
 
 `CoAGraphics.ini` is re-read within a second while the game runs (except `Enable`, `EngineHooks` and `LightStay`). Its
 comments describe every key. In the game, `Ctrl+F7` opens the same settings in a window (see
-[In-game settings](../README.md#in-game-settings)).
+[In-game settings](#in-game-settings)).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -91,3 +91,31 @@ change, map load or zone change, where raising it shows a loading screen.
 Turning `Multisampling` on from 0 also needs a restart: the game builds its Video options' Multisampling list once per
 start (see [Engine inputs](engine-hooks.md)), and with 0 that list holds only 1x. Turning it off applies the next time
 the game resets or recreates its display, for example after changing Multisampling or the resolution.
+
+## In-game settings
+
+`Ctrl+F7` (`OverlayKey`) shows and hides a Dear ImGui window over the game. On laptops whose F-keys send media keys by
+default, hold Fn (the log names the key that arrived). The window edits every setting below except `Enable`,
+`EngineHooks`, `Overlay` and `OverlayKey`, and the next frame uses the change.
+
+- **Save** writes the settings changed in the window back to `CoAGraphics.ini`, keeping the comments and every other
+  line. Settings not changed in the window keep what the file holds.
+- **Revert** reloads the file. A hand edit of the file also replaces unsaved changes.
+- **Time of day** freezes the game clock at an hour, or drags it to move the sun, moon, sky and light. It is not saved
+  and is off after a restart; the server's own time updates cannot move it while frozen. Maps with a fixed time of
+  day ignore it. **Back to live time** returns the clock to the time it would show now had it never been frozen: the
+  live time at the first freeze plus the real seconds since, at the clock's minutes per second (`+0x30`, the 1 game
+  minute per 60 s that the server sends), and sets it running again. It has not been tried in game; the next server time
+  packet corrects any drift. Turning **Freeze time** off instead continues from the hour you set.
+- The window shows whether the fog drew in the last frame, or why it did not, and whether the game's multisampling is
+  kept, or why it is off (`Multisampling` applies later, see Settings). It can be moved and resized, and keeps its place
+  and size for the session.
+
+While the window is open, clicks and the wheel go to it only while the cursor is over it or a drag started on it, and
+keys only while one of its text fields is active (Ctrl+click on a slider). The hotkey never reaches the client, and
+neither does the character it types while it is held. The hotkey's character stops being swallowed once another key goes
+down or the focus leaves (`WM_KILLFOCUS`, `WM_ACTIVATE` and `WM_ACTIVATEAPP` deactivation, also with `Overlay=0`),
+so a hotkey released in another window cannot leave the chat box and edit boxes empty. Mouse moves and key-ups always
+reach the client, so no game key sticks. The window is drawn in the wrapper's `Present` with the device state
+saved and restored, and releases its resources before every `Reset`. An exception in the overlay turns it off for the
+session and is logged. `Overlay=0` leaves the game window untouched from the next start.

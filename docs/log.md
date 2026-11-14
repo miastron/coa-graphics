@@ -41,3 +41,10 @@ around the camera, and the same line with 0 chunks when the last of it unloads.
 Each device creation and `Reset` logs the adapter, the sample count requested and used, the depth format bound, and the
 depth copy method with its self-test result, or why multisampling is off. Guarded client bytes that differ are logged
 with the feature they switch off.
+
+The DLL writes `CoAGraphics.log` next to itself, and holds it open for writing, so a second client started from the same
+folder cannot truncate it. A client that finds it held writes the first free one of `CoAGraphics-2.log` to
+`CoAGraphics-8.log` instead, and its first line names that file and the client's process id. A slot held by a running
+client is left as it is; a free one is reused and overwritten, so the clients of one folder share at most eight log
+files. A ninth client running beside eight others writes no log. Other programs can still read the log while the client
+runs.

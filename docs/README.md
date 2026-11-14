@@ -3,11 +3,19 @@
 The [project README](../README.md) is the overview. These files hold the design and the reverse-engineering evidence;
 read only the one you need. The roadmap is [PLAN.md](../PLAN.md); its large items are in [plans](../plans/).
 
+The DLL is a loader, a Direct3D 9 wrapper that makes the depth buffer readable, hooks into the world renderer, a
+ray-marched fog renderer and a water renderer. Fog layers come from the Classic client's own
+`LightDataGlobalVolumeFog` data wherever its lights cover the map; Outland, Northrend and the other maps Classic never
+had get lights converted from the 3.3.5 client's own light tables, and the remaining maps use layers derived from the
+3.3.5 day/night lighting. Water is shaded like WoW Forever's water, using its liquid presets, wave patterns and foam
+textures.
+
 | File | Covers | Modules |
 |---|---|---|
 | [features.md](features.md) | Everything the DLL draws, with its tuning | all |
 | [changes-from-upstream.md](changes-from-upstream.md) | What differs from CoAVolFog | all |
-| [settings.md](settings.md) | Every `CoAGraphics.ini` key | `config`, `settings_panel` |
+| [settings.md](settings.md) | Every `CoAGraphics.ini` key, the in-game window | `config`, `settings_panel`, `overlay` |
+| [steam-deck.md](steam-deck.md) | Proton and DXVK notes and costs | `msaa_depth` |
 | [limits.md](limits.md) | Test status and known limits | all |
 | [log.md](log.md) | `CoAGraphics.log` lines | `log`, `status_log` |
 | [fog-rendering.md](fog-rendering.md) | March, temporal filter, upsampling, shafts, terrain shadows, composite, see-through | `renderer`, `fog_model`, `transparent_fog`, `vf_*` |
