@@ -3,7 +3,8 @@
 CoAGraphics is a Win32 Direct3D 9 volumetric fog and water DLL for the Ascension/CoA WoW 3.3.5a (12340) client. A
 `version.dll` proxy loads `CoAGraphics.dll`, which wraps Direct3D 9, retargets a few engine call sites, reshades the
 client's water after its liquid pass and draws the fog after the world. It is built with CMake and MSVC; the shaders
-are compiled with `fxc`. `README.md` holds the design and the reverse-engineering evidence.
+are compiled with `fxc`. `docs/` holds the design and the reverse-engineering evidence; `docs/README.md` says which
+file covers which module, so read only the file you need.
 
 ## Agent rules
 
@@ -19,9 +20,9 @@ are compiled with `fxc`. `README.md` holds the design and the reverse-engineerin
   functions instead of commenting blocks. Preserve legal notices and tool directives. `python tools/check_comments.py`
   enforces this. The comments in `CoAGraphics.ini` are the players' settings documentation and stay.
 - Client addresses target the 12340 image (timestamp `0x4C2452FE`). Verify the bytes of a call site before patching
-  it, and record the disassembly evidence in `README.md`, not in code.
+  it, and record the disassembly evidence in `docs/`, not in code.
 - Before relying on a client address, struct offset, calling convention or engine behaviour, find it in wowdecomp
-  (`..\wowdecomp`; `// OFFSET:` tags on functions, `// STATIC:` on globals) and record the evidence in `README.md`.
+  (`..\wowdecomp`; `// OFFSET:` tags on functions, `// STATIC:` on globals) and record the evidence in `docs/`.
   Before relying on D3D9 behaviour that differs by driver (RESZ, INTZ, `StretchRect` rules, state blocks, format
   support), check how DXVK handles it (`..\DXVK\src\d3d9`). Both are references, not ground truth: the decomp is a
   reconstruction and DXVK is one implementation. Say in the report which you checked, or that you did not.

@@ -11,14 +11,19 @@ LOWEST_CLIENT_ADDRESS = 0x400000
 HIGHEST_CLIENT_ADDRESS = 0xFFFFFF
 MAX_RANGE_SPAN = 0x1000
 HEX_ADDRESS = re.compile(r'0x([0-9A-Fa-f]{6,8})\b')
-README_HEX = re.compile(r'0x([0-9A-Fa-f]{3,8})\b')
-README_RANGE = re.compile(r'0x([0-9A-Fa-f]{3,8})`?\s*(?:[–—-]|to)\s*`?(?:0x)?([0-9A-Fa-f]{3,8})\b')
+DOCUMENTED_HEX = re.compile(r'0x([0-9A-Fa-f]{3,8})\b')
+DOCUMENTED_RANGE = re.compile(r'0x([0-9A-Fa-f]{3,8})`?\s*(?:[–—-]|to)\s*`?(?:0x)?([0-9A-Fa-f]{3,8})\b')
 
 
-def documented(readme):
-    values = {int(match, 16) for match in README_HEX.findall(readme)}
+def documentation(root):
+    paths = [root / 'README.md', *sorted((root / 'docs').rglob('*.md'))]
+    return '\n'.join(path.read_text(encoding='utf-8') for path in paths if path.is_file())
+
+
+def documented(text):
+    values = {int(match, 16) for match in DOCUMENTED_HEX.findall(text)}
     spans = []
-    for low, high in README_RANGE.findall(readme):
+    for low, high in DOCUMENTED_RANGE.findall(text):
         low, high = int(low, 16), int(high, 16)
         if 0 <= high - low <= MAX_RANGE_SPAN:
             spans.append((low, high))
@@ -30,7 +35,7 @@ def is_documented(value, values, spans):
 
 
 def check(root):
-    values, spans = documented((root / 'README.md').read_text(encoding='utf-8'))
+    values, spans = documented(documentation(root))
     issues = []
     files = sorted({path for pattern in SOURCES for path in root.glob(pattern)})
     for path in files:
@@ -45,7 +50,7 @@ def check(root):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Require README evidence for every client address in the sources')
+    parser = argparse.ArgumentParser(description='Require documented evidence for every client address in the sources')
     parser.add_argument('--root', type=Path, default=ROOT)
     result = check(parser.parse_args(argv).root)
     print(json.dumps(result, indent=2))
