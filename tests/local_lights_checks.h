@@ -746,8 +746,8 @@ void CheckInteriorFogInputs()
           "InteriorFarFog defaults to 1, clamps to 0..1, discards fog history and logs its changes");
     Config phased = shipped;
     phased.localLightPhase = 0.5f;
-    Check(settings.Get().localLightPhase == -0.9f && shipped.localLightPhase == 0.3f &&
+    Check(settings.Get().localLightPhase == -0.9f && shipped.localLightPhase == 0.6f &&
               !SameFogSettings(shipped, phased) &&
-              SettingChanges(shipped, phased) == "LocalLightPhase 0.3 -> 0.5",
-          "LocalLightPhase defaults to 0.3, clamps to -0.9..0.9, discards fog history and logs its changes");
+              SettingChanges(shipped, phased) == "LocalLightPhase 0.6 -> 0.5",
+          "LocalLightPhase defaults to 0.6, clamps to -0.9..0.9, discards fog history and logs its changes");
 }

@@ -98,7 +98,7 @@ void CheckShippedWaterDefaults(const std::wstring& shippedIni)
     Check(Config().waterRipples == 0.5f && store.Get().waterRipples == 0.5f,
           "WaterRipples defaults to 0.5, in the code and in the shipped INI");
     const std::vector<std::string> lines = IniLines(ReadText(shippedIni));
-    const char* const shippedLines[] = {"Water=1",          "WaterQuality=2",     "WaterWaveRate=20", "WaterWaves=1.0",
+    const char* const shippedLines[] = {"Water=0",          "WaterQuality=2",     "WaterWaveRate=20", "WaterWaves=1.0",
                                         "WaterWind=2.0",    "WaterFoam=1.0",      "WaterShoreFoam=1.0",
                                         "WaterShoreWaves=1.0", "WaterReflections=1.0",
                                         "WaterSpecular=1.0", "WaterClarity=1.0", "WaterZoneColors=0.5",
@@ -128,7 +128,7 @@ void CheckWaterSettingsSave(const std::wstring& outDir, const std::wstring& ship
     ConfigStore store;
     store.Load(NarrowPath(savedIni));
     Config edited = store.Get();
-    edited.water = false;
+    edited.water = true;
     edited.waterQuality = 3;
     edited.waterWaves = 1.5f;
     edited.waterFoam = 0.25f;
@@ -166,7 +166,7 @@ void CheckWaterSettingsSave(const std::wstring& outDir, const std::wstring& ship
     const auto has = [&saved](const char* line) {
         return std::find(saved.begin(), saved.end(), std::string(line)) != saved.end();
     };
-    Check(has("Water=0") && has("WaterQuality=3") && has("WaterWaves=1.5") && has("WaterFoam=0.25") &&
+    Check(has("Water=1") && has("WaterQuality=3") && has("WaterWaves=1.5") && has("WaterFoam=0.25") &&
               has("WaterShoreFoam=1.75") && has("WaterShoreWaves=0") && has("WaterRipples=1.5") &&
               has("WaterClientSplashes=1") && has("WaterDebugView=6") &&
               has("WaterWind=2.0"),
@@ -257,12 +257,12 @@ void CheckWaterOnlyEditsKeepFogHistory()
     waterOnly.waterDebugView = 4;
     Check(SameFogSettings(base, waterOnly) && !SameLiveSettings(base, waterOnly),
           "water-only edits leave the fog's settings (and its temporal history) alone but count as live changes");
-    Config waterOff = base;
-    waterOff.water = false;
+    Config waterOn = base;
+    waterOn.water = true;
     Config densityEdit = base;
     densityEdit.density = 2.0f;
-    Check(!SameFogSettings(base, waterOff) && !SameFogSettings(base, densityEdit),
-          "turning water off (which changes the depth the fog sees) and fog edits reset the fog's history");
+    Check(!SameFogSettings(base, waterOn) && !SameFogSettings(base, densityEdit),
+          "turning water on (which changes the depth the fog sees) and fog edits reset the fog's history");
 }
 
 void CheckSettingChangesListed()
@@ -273,11 +273,11 @@ void CheckSettingChangesListed()
     after.density = 2.5f;
     after.waterWind = 4.0f;
     after.waterFoam = 1.5f;
-    after.water = false;
+    after.water = true;
     after.waterClientSplashes = true;
     const std::string changes = SettingChanges(before, after);
     std::printf("     changes: %s\n", changes.c_str());
-    Check(changes == "WaterQuality 2 -> 3, Density 1 -> 2.5, WaterWind 2 -> 4, WaterFoam 1 -> 1.5, Water 1 -> 0, "
+    Check(changes == "WaterQuality 2 -> 3, Density 1 -> 2.5, WaterWind 2 -> 4, WaterFoam 1 -> 1.5, Water 0 -> 1, "
                      "WaterClientSplashes 0 -> 1" &&
               SettingChanges(before, before).empty(),
           "a settings change lists every changed fog and water key with its old and new value");

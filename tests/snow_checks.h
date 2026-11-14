@@ -84,6 +84,7 @@ std::vector<DWORD> Assembled(const ShaderCompiler& compiler, const std::string& 
 SnowSettings Flat(float depth = 0.35f)
 {
     SnowSettings s = SnowSettingsFrom(Config());
+    s.enabled = true;
     s.depth = depth;
     s.drift = 0.0f;
     return s;

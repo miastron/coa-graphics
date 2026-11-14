@@ -144,6 +144,7 @@ SharpenedFrame RenderImageFrame(Harness& h, const D3DVIEWPORT9& world, const Con
 SharpenedFrame RenderSharpenedFrame(Harness& h, const D3DVIEWPORT9& world, float sharpening, bool worldDone)
 {
     Config cfg = {};
+    cfg.antialiasing = false;
     cfg.sharpening = sharpening;
     return RenderImageFrame(h, world, cfg, &FillSoftEdge, worldDone);
 }
@@ -381,10 +382,10 @@ void CheckShippedSetting(const std::wstring& shippedIni)
     Config defaults = {};
     wchar_t text[16] = {};
     GetPrivateProfileStringW(L"CoAGraphics", L"Sharpening", L"", text, 16, shippedIni.c_str());
-    Check(defaults.sharpening == 0.0f && std::wcscmp(text, L"0") == 0,
-          "sharpening is off by default and in the shipped INI");
-    Check(!defaults.antialiasing && GetPrivateProfileIntW(L"CoAGraphics", L"Antialiasing", -1, shippedIni.c_str()) == 0,
-          "SMAA antialiasing is off by default and in the shipped INI");
+    Check(defaults.sharpening == 0.63f && std::wcscmp(text, L"0.63") == 0,
+          "sharpening is 0.63 by default and in the shipped INI");
+    Check(defaults.antialiasing && GetPrivateProfileIntW(L"CoAGraphics", L"Antialiasing", -1, shippedIni.c_str()) == 1,
+          "SMAA antialiasing is on by default and in the shipped INI");
     GetPrivateProfileStringW(L"CoAGraphics", L"Bloom", L"", text, 16, shippedIni.c_str());
     Check(defaults.bloom == 0.0f && std::wcscmp(text, L"0") == 0, "bloom is off by default and in the shipped INI");
 }

@@ -61,7 +61,9 @@ constexpr int kSilhouetteMargin = 3;
 constexpr int kMaxSingleSampledDifference = 2;
 constexpr float kMinShadedWaterFraction = 0.9f;
 constexpr int kWaterEdgeMargin = 2;
-constexpr int kMaxCopiedSampleOffsetWaterDifference = 6;
+constexpr int kWaterQuantisationSlack = 1;
+constexpr float kSampleZeroOffsetX = 0.125f;
+constexpr float kSampleZeroOffsetY = 0.375f;
 constexpr D3DFORMAT kListDisplayFormat = D3DFMT_X8R8G8B8;
 constexpr D3DFORMAT kListDepthFormats[] = {D3DFMT_D16, D3DFMT_D24X8, D3DFMT_D24S8, D3DFMT_D32};
 constexpr int kListSampleCounts[] = {0, 2, 4, 6, 8, 10, 12, 14, 16};
@@ -612,6 +614,14 @@ int LargestChannelDifference(const Image& a, const Image& b, UINT x, UINT y)
     return largest;
 }
 
+int LargestChannelDifference(const Image& a, UINT ax, UINT ay, const Image& b, UINT bx, UINT by)
+{
+    int largest = 0;
+    for (int ch = 0; ch < 3; ++ch)
+        largest = std::max(largest, std::abs(a.At(ax, ay)[ch] - b.At(bx, by)[ch]));
+    return largest;
+}
+
 struct WaterFrames
 {
     water_checks::WaterFrameResult stock;
@@ -737,6 +747,8 @@ std::vector<FullWaterRowEnds> FindFullWaterRowEnds(const Image& mask)
     return rows;
 }
 
+constexpr float kPixelHalfExtent = 0.5f;
+
 float SurfaceDepthAt(const water_checks::WaterView& v, float px, float py)
 {
     return water_checks::ViewDepthOfPlane(v, water_checks::PixelRay(v, px, py), water_checks::kWaterSurfaceZ);
@@ -744,8 +756,8 @@ float SurfaceDepthAt(const water_checks::WaterView& v, float px, float py)
 
 bool InsidePixelDepths(const water_checks::WaterView& v, DepthTexel t, float depth)
 {
-    const float left = static_cast<float>(t.x);
-    const float top = static_cast<float>(t.y);
+    const float left = static_cast<float>(t.x) - kPixelHalfExtent;
+    const float top = static_cast<float>(t.y) - kPixelHalfExtent;
     const auto [nearest, farthest] =
         std::minmax({SurfaceDepthAt(v, left, top), SurfaceDepthAt(v, left + 1.0f, top),
                      SurfaceDepthAt(v, left, top + 1.0f), SurfaceDepthAt(v, left + 1.0f, top + 1.0f)});
@@ -760,7 +772,7 @@ float CopiedViewDepth(const float* d3dProj, float stored)
 
 float CentreOffset(const water_checks::WaterView& v, DepthTexel t, float depth)
 {
-    return std::fabs(depth / water_checks::PixelCentreSurfaceDepth(v, t.x, t.y) - 1.0f);
+    return std::fabs(depth / SurfaceDepthAt(v, static_cast<float>(t.x), static_cast<float>(t.y)) - 1.0f);
 }
 
 CopiedSurfaceDepths ReadCopiedWaterRows(const water_checks::WaterView& v, const Image& mask)
@@ -916,10 +928,19 @@ void CheckRippledWaterOnMultisampledTargets(Harness& m, const std::wstring& outD
           "pixel changes and the state is restored");
 }
 
+int AllowedSampleOffsetDifference(const Image& single, UINT x, UINT y)
+{
+    const int vertical = LargestChannelDifference(single, x, y - 1, single, x, y);
+    const int horizontal = LargestChannelDifference(single, x - 1, y, single, x, y);
+    return kWaterQuantisationSlack +
+           static_cast<int>(std::ceil(kSampleZeroOffsetY * vertical + kSampleZeroOffsetX * horizontal));
+}
+
 void CheckWaterMatchesSingleSampled(const WaterFrames& multisampled, const WaterFrames& single)
 {
     size_t compared = 0;
     int largest = 0;
+    int largestExcess = -kWaterQuantisationSlack;
     for (UINT y = 0; y < multisampled.shaded.image.h; ++y)
         for (UINT x = 0; x < multisampled.shaded.image.w; ++x)
             if (FullWaterAround(multisampled.mask.image, x, y, kWaterEdgeMargin) &&
@@ -929,13 +950,15 @@ void CheckWaterMatchesSingleSampled(const WaterFrames& multisampled, const Water
                 ++compared;
                 const int difference = LargestChannelDifference(multisampled.shaded.image, single.shaded.image, x, y);
                 largest = std::max(largest, difference);
+                largestExcess = std::max(
+                    largestExcess, difference - AllowedSampleOffsetDifference(single.shaded.image, x, y));
             }
     std::printf("     flat water away from its and the scene's edges: %zu pixels, largest 4x vs 1x difference "
-                "%d/255\n",
-                compared, largest);
-    Check(single.shaded.began && compared > 0 && largest <= kMaxCopiedSampleOffsetWaterDifference,
+                "%d/255, largest excess over the 3/8 pixel gradient allowance %d\n",
+                compared, largest, largestExcess);
+    Check(single.shaded.began && compared > 0 && largestExcess <= 0,
           "on a 4x device water refraction and absorption use copies of the scene and water-surface depth equal to "
-          "the single-sampled ones");
+          "the single-sampled ones within what sample 0's offset from the pixel centre moves them");
 }
 
 void DrawSilhouetteScene(Harness& m, const WorldCamera& camera, DWORD nearColour, DWORD farColour)

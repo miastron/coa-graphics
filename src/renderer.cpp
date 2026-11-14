@@ -892,12 +892,15 @@ void Renderer::MarkSilhouetteSamples(IDirect3DDevice9* dev, IDirect3DSurface9* s
     const D3DRECT world = {static_cast<LONG>(vp.X), static_cast<LONG>(vp.Y), static_cast<LONG>(vp.X + vp.Width),
                            static_cast<LONG>(vp.Y + vp.Height)};
     DWORD colourWrites = 0;
+    DWORD alphaBlend = 0;
     dev->GetRenderState(D3DRS_COLORWRITEENABLE, &colourWrites);
+    dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &alphaBlend);
     dev->SetDepthStencilSurface(sampleDepth);
     dev->SetViewport(&fullDepthRange);
     dev->Clear(1, &world, D3DCLEAR_STENCIL, 0, 1.0f, kUnmarkedSamples);
     dev->SetPixelShader(m_silhouetteMask);
     dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
     dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
     dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESS);
     dev->SetRenderState(D3DRS_STENCILENABLE, TRUE);
@@ -911,6 +914,7 @@ void Renderer::MarkSilhouetteSamples(IDirect3DDevice9* dev, IDirect3DSurface9* s
     DrawFullscreenTriangle(dev);
     dev->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
     dev->SetRenderState(D3DRS_COLORWRITEENABLE, colourWrites);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, alphaBlend);
     dev->SetRenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
     dev->SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
     dev->SetRenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);

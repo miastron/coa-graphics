@@ -743,6 +743,8 @@ void RunWorldDone(bool throughTheHook)
 GradedFrame RenderGradedFrame(Harness& h, const GradedFrameRequest& request)
 {
     Config cfg = {};
+    cfg.antialiasing = false;
+    cfg.sharpening = 0.0f;
     cfg.colorGrading = request.colorGrading;
     vf_test_set_config(&cfg);
     vf_test_use_forever_look_frame(&request.frame);

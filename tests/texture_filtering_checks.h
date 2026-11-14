@@ -24,6 +24,7 @@ constexpr UINT kFarBandLeft = 400;
 constexpr UINT kFarBandRight = 880;
 constexpr float kSharperFarGroundAtLeast = 0.05f;
 constexpr int kForcedSixteen = 16;
+constexpr int kDefaultAnisotropy = 8;
 constexpr unsigned kDeviceSixteen = 16;
 constexpr unsigned kDeviceEight = 8;
 constexpr DWORD kRequestedEight = 8;
@@ -260,8 +261,9 @@ void CheckForcedAnisotropyOnTheDevice(IDirect3DDevice9* dev)
 void CheckShippedSetting(const std::wstring& shippedIni)
 {
     Config defaults = {};
-    Check(defaults.anisotropicFiltering == kForcedSixteen &&
-              GetPrivateProfileIntW(L"CoAGraphics", L"AnisotropicFiltering", -1, shippedIni.c_str()) == kForcedSixteen,
-          "anisotropic filtering is forced at 16x by default and in the shipped INI");
+    Check(defaults.anisotropicFiltering == kDefaultAnisotropy &&
+              GetPrivateProfileIntW(L"CoAGraphics", L"AnisotropicFiltering", -1, shippedIni.c_str()) ==
+                  kDefaultAnisotropy,
+          "anisotropic filtering is forced at 8x by default and in the shipped INI");
 }
 }

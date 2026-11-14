@@ -55,7 +55,7 @@ after it say how each works and what is checked.
 
 **Image quality** (all in the world viewport)
 
-- **Anisotropic filtering** (`AnisotropicFiltering`, 16x by default): the game's Texture Filtering option never reaches
+- **Anisotropic filtering** (`AnisotropicFiltering`, 8x by default): the game's Texture Filtering option never reaches
   the ground, buildings and grass, so their mipmapped textures are filtered anisotropically here.
 - **Antialiasing, sharpening and bloom** (`Antialiasing`, `Sharpening`, `Bloom`): SMAA, a contrast-adaptive sharpen and a
   bloom halo, all off by default.
@@ -708,7 +708,10 @@ Intel). The multisampled depth is created as D24S8, since the game's D24X8 has n
 silhouette split. A self-test copies two known depths before the game sees the device. If it fails, the device stays
 single-sampled.
 
-The depth is copied before the water pass, after the water surfaces and before the fog, one sample per pixel. Scene copies
+The depth is copied before the water pass, after the water surfaces and before the fog, one sample per pixel. Under DXVK the `RESZ` copy is sample 0 (`VK_RESOLVE_MODE_SAMPLE_ZERO_BIT` in
+`D3D9DeviceEx::ResolveZ`), which the standard 4x pattern places at (-1/8, -3/8) pixel from the pixel centre; the harness
+takes D3D9's pixel centres at integer coordinates and allows the 4x water to differ from the 1x water by what that offset
+moves it. Scene copies
 become resolves, and water is tagged and shaded per sample. Where a pixel's 3×3 copied depths are not planar, a pass marks its
 near and far samples in the stencil with an `oDepth` halfway between them (clamped to the viewport, so the split uses MinZ 0
 and MaxZ 1). The composite fogs each side at its own depth, so a pixel half tree and half sky blends both fogs by coverage.
@@ -2286,16 +2289,16 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `OutlandClassicFog`, `NorthrendClassicFog` | 1, 1 | 1 the converted client lights there, 0 derived layers |
 | `AzerothSkyColor`, `OutlandSkyColor`, `NorthrendSkyColor` | 0, 0, 0 | Share of the client's fog hue in the layers |
 | `ColorSpace` | 1 | 1 scatters and blends in linear light with a highlight roll-off; 0 uses gamma |
-| `SunScatter`, `Ambient`, `Exposure` | 1, 1, 1 | Light in the fog |
+| `SunScatter`, `Ambient`, `Exposure` | 1, 0.8, 1 | Light in the fog |
 | `MoonScatter` | 0.2 | Moon light in the fog at night, on its own (`SunScatter` is the sun's), Classic and derived |
 | `AzerothLocalLights`, `OutlandLocalLights`, `NorthrendLocalLights` | 1, 8, 8 | Local light intensity per region, 0..128; it also lengthens each lamp's reach |
 | `ClassicExposure` | 1 | Brightness of the Classic layers (1 = as authored) |
 | `ClassicPhase` | 0 | Classic sun and moon scattering: 0 peaks at 1 toward the light; 1 is energy-normalised |
 | `LocalLights`, `LocalLightIntensity` | 1, 1 | Scatter up to eight world point lights in view; intensity 0..8 |
-| `LocalLightPhase` | 0.3 | Henyey–Greenstein g of every point light in the fog: how strongly its glow peaks toward the viewer, −0.9..0.9 (a calibration) |
-| `SpellLights`, `SpellLightIntensity` | 1, 1 | Spell effects light the fog (needs `LocalLights=1`); intensity 0..8, the only scale on spell lights |
+| `LocalLightPhase` | 0.6 | Henyey–Greenstein g of every point light in the fog: how strongly its glow peaks toward the viewer, −0.9..0.9 (a calibration) |
+| `SpellLights`, `SpellLightIntensity` | 1, 0.7 | Spell effects light the fog (needs `LocalLights=1`); intensity 0..8, the only scale on spell lights |
 | `SurfaceLights` | 1 | The world's lamps also light surfaces, 0..2 (needs `LocalLights=1`); 0 = off |
-| `SpellSurfaceLights` | 0.5 | The spell lights also light surfaces, 0..2 (needs `LocalLights=1`); 0 = off |
+| `SpellSurfaceLights` | 0.6 | The spell lights also light surfaces, 0..2 (needs `LocalLights=1`); 0 = off |
 | `LightsFollowObjects` | 1 | A light in view whose object the client stopped drawing fades out with it |
 | `InteriorAware`, `InteriorDensity` | 1, 0.15 | Fade outdoor layers indoors, keeping this fraction of their density |
 | `InteriorFarFog` | 1.0 | Native distance-fog density kept indoors (0..1); lower values clear dungeon haze |
@@ -2305,9 +2308,9 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `GlowCompensation` | 1 | Pre-compensate for the client's glow: the fog with `ColorSpace=1`, else only the god rays |
 | `ForeverGlow` | 0 | 1 gives the client's glow Forever's per-light amount where Classic lights cover the camera |
 | `ColorGrading` | 0 | Strength 0..1 of Forever's per-light colour curve over the 3D view; 0 = off |
-| `AnisotropicFiltering` | 16 | Anisotropic filtering of the game's mipmapped textures: 0 = the game's own; 2–16 |
-| `Antialiasing` | 0 | SMAA antialiasing of the 3D view |
-| `Sharpening` | 0 | Contrast-adaptive sharpening of the 3D view, 0..1; 0 = off |
+| `AnisotropicFiltering` | 8 | Anisotropic filtering of the game's mipmapped textures: 0 = the game's own; 2–16 |
+| `Antialiasing` | 1 | SMAA antialiasing of the 3D view |
+| `Sharpening` | 0.63 | Contrast-adaptive sharpening of the 3D view, 0..1; 0 = off |
 | `Bloom` | 0 | Halo around the brightest parts of the 3D view, 0..1; 0 = off |
 | `TargetArrow` | 1 | Arrow on the target circle's rim in the target's facing; 0 = the plain circle |
 | `FarClipMax` | 1583 | Continent view distance up to 1583 yd, within `farclip`; 0 keeps Ascension's 791 cap |
@@ -2319,7 +2322,7 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `DebugView` | 0 | 1 radiance, 2 transmittance, 3 linear depth, 4 upsample path (blue matching taps, green between taps, red marched again) |
 | `SunMarker` | 0 | Red dot where the light direction projects |
 | `LogLevel` | 1 | 0 errors, 1 info (frame summary with the fog's GPU time, depth probe; see Log), 2 debug |
-| `Water` | 1 | Modern water; 0 = the client's own water |
+| `Water` | 0 | Modern water; 0 = the client's own water |
 | `WaterQuality` | 2 | 1 128² waves, sky reflections only; 2 256², scene reflections; 3 256², finer reflections |
 | `WaterWaveRate` | 20 | Wave updates per second, 0..120; 0 = every frame. Between updates the surface maps are rebuilt every frame from a blend of the previous and the latest displacement, so the waves show one update late and keep moving. On the basin benchmark an update costs about 2.6 ms and a blended frame about 0.5 ms over flat water, so 30 at 60 frames per second saves about 1.0 ms on average |
 | `WaterWaves` | 1 | Wave height 0..2; 0 = flat water |
@@ -2343,7 +2346,7 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `GrassModelBend` | 1 | Each kind of grass, flower and pebble bends from its own root to its own tip, measured from its model; 0 = every doodad bends by its texture row |
 | `GrassDensity` | 2 | Plants drawn per plant the client places, near you (1 to 4): the client's own grass drawn again on the GPU, each copy moved sideways in a direction of its plant's own and kept on its ground slope; `GrassDensityRadius` 150 (yd from the camera, the copies thin out plant by plant from half of it to all of it, each plant sinking into the ground), `GrassDensitySpread` 1 (yd), `GrassDensityFade` 32 (yd of approach over which a plant grows out of the ground). Needs the doodad hooks; 1 here, in `GrassWind` and in `GrassParting` at start leaves the shaders alone |
 | `GrassParting` | 1 | Grass leans away from your character and the 16 nearest units within 40 yd; `GrassPartingForce` 0.25 (yd), `GrassPartingRadiusScale` 4.5 (times the collision radius), `GrassPartingMinRadius` 1 (yd), `GrassPartingMountedScale` 2 |
-| `Snow` | 1 | Ground painted with snow is raised by a layer of snow with ragged edges; `SnowDepth` 0.15 (yd, 0 to 0.6), `SnowMaxSlope` 40 and `SnowSlopeFade` 15 (degrees), `SnowDrift` 0.35 (share of the depth), `SnowEdges` 1 (0 = the client's own snow texture alone), `SnowBreakup` 0.5; `SnowFootprints` 1 (units leave left and right footprints, four tracks for mounts and four-legged beasts), `SnowFootprintSeconds` 30 (fill-in time), `SnowFootprintRim` 0.3 (share of the depth), `SnowFootprintRadius` 28 (yd from the camera), `SnowFootprintFade` 8 (yd over which the prints fade out one by one); selection and spell circles are laid on the snow. Needs 1 at start to rewrite the terrain shaders |
+| `Snow` | 0 | Ground painted with snow is raised by a layer of snow with ragged edges; `SnowDepth` 0.15 (yd, 0 to 0.6), `SnowMaxSlope` 40 and `SnowSlopeFade` 15 (degrees), `SnowDrift` 0.35 (share of the depth), `SnowEdges` 1 (0 = the client's own snow texture alone), `SnowBreakup` 0.5; `SnowFootprints` 1 (units leave left and right footprints, four tracks for mounts and four-legged beasts), `SnowFootprintSeconds` 30 (fill-in time), `SnowFootprintRim` 0.3 (share of the depth), `SnowFootprintRadius` 28 (yd from the camera), `SnowFootprintFade` 8 (yd over which the prints fade out one by one); selection and spell circles are laid on the snow. Needs 1 at start to rewrite the terrain shaders |
 
 Turning `FarClipMax` on from 0 needs a restart. Other changes, including turning it off, apply at the next `farclip`
 change, map load or zone change, where raising it shows a loading screen.

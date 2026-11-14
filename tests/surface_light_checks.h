@@ -804,7 +804,7 @@ void CheckShippedSetting(const std::wstring& shippedIni)
     Check(defaults.surfaceLights == 1.0f && std::wcscmp(text, L"1.0") == 0,
           "lights on surfaces are on at 1 by default and in the shipped INI");
     GetPrivateProfileStringW(L"CoAGraphics", L"SpellSurfaceLights", L"", text, 16, shippedIni.c_str());
-    Check(defaults.spellSurfaceLights == 0.5f && std::wcscmp(text, L"0.5") == 0,
-          "spell lights on surfaces are on at 0.5 by default and in the shipped INI");
+    Check(defaults.spellSurfaceLights == 0.6f && std::wcscmp(text, L"0.6") == 0,
+          "spell lights on surfaces are on at 0.6 by default and in the shipped INI");
 }
 }

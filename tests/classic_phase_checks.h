@@ -147,6 +147,7 @@ void CheckIsotropicSlabSaturation(IDirect3DDevice9* device)
         for (int phase = 0; phase < 2; ++phase)
         {
             Config config;
+            config.ambient = 1.0f;
             config.classicPhase = phase;
             radiance[phase] = SaturatedSlabRadiance(device, resources, BuildFogParams(frame, config, &fog));
             expected[phase] = emissive + kSlabDiffuse * kSlabIntensity * (phase ? 1.0f / (4.0f * kPi) : 1.0f);
