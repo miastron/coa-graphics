@@ -64,6 +64,8 @@ struct Config
     bool lightsFollowObjects = true;
     bool spellLights = true;
     float spellLightIntensity = 0.7f;
+    int spellLightSlots = 4;
+    bool spellLightsInFog = true;
     float surfaceLights = 1.0f;
     float spellSurfaceLights = 0.6f;
     bool interiorAware = true;

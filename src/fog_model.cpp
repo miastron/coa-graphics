@@ -550,11 +550,18 @@ float EnergyNormalisedPhaseScale(float g)
     return (1.0f + capped) / (kFourPi * (1.0f - capped) * (1.0f - capped));
 }
 
+uint32_t SpellLightSlotsOf(const Config& cfg)
+{
+    if (!cfg.spellLights)
+        return 0;
+    return static_cast<uint32_t>(std::clamp(cfg.spellLightSlots, 0, static_cast<int>(kMaxSpellLights)));
+}
+
 PointLightUpload LocalLightUpload(const Config& cfg, int mapId)
 {
     return {ScattersInLinearLight(cfg) && cfg.decodeLightColours, cfg.localLightIntensity,
             cfg.spellLights ? cfg.spellLightIntensity : 0.0f, cfg.lightsFollowObjects,
-            RegionLocalLights(cfg, RegionOfMap(mapId))};
+            RegionLocalLights(cfg, RegionOfMap(mapId)), SpellLightSlotsOf(cfg)};
 }
 
 float LocalLightGlowGain(const FogParams& fog, const LocalPointLight& light, float distance)

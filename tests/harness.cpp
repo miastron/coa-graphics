@@ -2979,6 +2979,7 @@ void CheckSettingsWindowKeepsItsSize(Harness& h, const PanelRect& expected, cons
 #include "terrain_shadow_reference.h"
 #include "terrain_shadow_checks.h"
 #include "shadow_light_checks.h"
+#include "spell_slot_checks.h"
 #include "water_contact_checks.h"
 #include "nearby_unit_checks.h"
 #include "water_ripple_checks.h"
@@ -3371,6 +3372,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(texture_filtering_checks::CheckShippedSetting(FullPath(iniPath)));
     RUN_GROUP(image_quality_checks::CheckShippedSetting(FullPath(iniPath)));
     RUN_GROUP(surface_light_checks::CheckShippedSetting(FullPath(iniPath)));
+    RUN_GROUP(spell_slot_checks::CheckSpellLightSlotsSetting(outDir, FullPath(iniPath)));
     RUN_GROUP(tree_wind_checks::CheckShippedSettings(FullPath(iniPath)));
     RUN_GROUP(grass_wind_checks::CheckShippedSettings(FullPath(iniPath)));
 
@@ -3384,6 +3386,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
         RUN_GROUP(CheckHdrLocalLightColours());
         RUN_GROUP(local_light_stabiliser_checks::CheckLocalLightStabiliser());
         RUN_GROUP(spell_light_checks::CheckSpellLights());
+        RUN_GROUP(spell_slot_checks::CheckSpellSlots());
         RUN_GROUP(target_arrow_checks::CheckTargetArrow());
         RUN_GROUP(client_light_stay_checks::CheckClientLightStay());
         RUN_GROUP(camera_focus_checks::CheckTheFocusFollowsTheClientStores());
@@ -3489,6 +3492,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(CheckHdrLocalLightColours());
     RUN_GROUP(local_light_stabiliser_checks::CheckLocalLightStabiliser());
     RUN_GROUP(spell_light_checks::CheckSpellLights());
+    RUN_GROUP(spell_slot_checks::CheckSpellSlots());
     RUN_GROUP(spell_light_checks::CheckTextureTintOnTheDevice(h.dev));
     RUN_GROUP(target_arrow_checks::CheckTargetArrow());
     RUN_GROUP(target_arrow_checks::CheckTargetArrowOnTheDevice(h.dev));
@@ -3959,6 +3963,8 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(surface_light_checks::CheckGodRaysTakeTheirSceneFromTheCompositeCopy(h));
     RUN_GROUP(spell_surface_checks::CheckThePurpleShieldLightsTheNightGround(h, outDir));
     RUN_GROUP(spell_surface_checks::CheckTheLoggedShieldShowsPurpleOnGrassAndPaleGround(h, outDir));
+    RUN_GROUP(spell_surface_checks::CheckASpellInTheLastUploadedSlotLightsAsInTheFirst(h, outDir));
+    RUN_GROUP(spell_surface_checks::CheckSpellLightsInFogZeroKeepsTheGroundPoolOnly(h, outDir));
     RUN_GROUP(authored_noise::CheckRendererDrawsStormNoise(h));
     RUN_GROUP(authored_noise::CheckRendererDrawsLitStormNoise(h));
     RUN_GROUP(runtime_cost::CheckFrameSummaryLogsClassicExtras(h));
@@ -4556,6 +4562,8 @@ int wmain(int argc, wchar_t** argv)
         return RunHarbour(out, data, harbour);
     if (scene == L"performance")
         return RunPerformance(samples, performance_scene::MeasureCases);
+    if (scene == L"spell-light-cost")
+        return RunPerformance(samples, performance_scene::MeasureSpellLightCost);
     if (scene == L"upsample-paths")
         return RunPerformance(samples, [&](Harness& h) { return performance_scene::ShowUpsamplePaths(h, out); });
     if (scene == L"ripples")
@@ -4573,7 +4581,7 @@ int wmain(int argc, wchar_t** argv)
     if (!scene.empty())
     {
         std::printf("unknown scene %ls (known: copy-cost, cpu, harbour, performance, ripples, "
-                    "transfer, transfer-fog, upsample-paths, water-performance)\n",
+                    "spell-light-cost, transfer, transfer-fog, upsample-paths, water-performance)\n",
                     scene.c_str());
         return 2;
     }

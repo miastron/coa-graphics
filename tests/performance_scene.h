@@ -848,6 +848,311 @@ bool MeasureCases(Harness& h)
         clientShadowMap->Release();
     return passesMeasured && MeasureGrading(h, timer, derivedStreet, projection, viewport);
 }
+
+constexpr uint32_t kNightAmbient = 0xFF122636;
+constexpr uint32_t kNightDirect = 0xFF40546A;
+constexpr float kCharacterAhead = 14.7f;
+constexpr float kSpellColor[3] = {0.66f, 0.52f, 0.9f};
+constexpr float kSpellCutoffShare = 1.0f / kLocalPointLightContributionCutoff - 1.0f;
+constexpr float kShieldReach = 8.0f;
+constexpr float kSpellRingRadius = 4.0f;
+constexpr float kSpellHeight = 1.0f;
+constexpr float kSpreadNearest = 15.0f;
+constexpr float kSpreadFarthest = 40.0f;
+constexpr float kSpreadSide = 5.0f;
+constexpr uint32_t kSpellCounts[] = {0, 2, 4, 6, 8};
+constexpr uint32_t kMostSpellsMeasured = 8;
+constexpr uint32_t kCostLampCounts[] = {0, 8};
+
+enum class SpellPlacement
+{
+    Stacked,
+    Spread,
+};
+
+struct SpellSize
+{
+    const char* name;
+    float reach;
+};
+
+constexpr SpellSize kSpellSizes[] = {{"shield", kShieldReach}, {"large", kSpellLightMaxReach}};
+constexpr SpellPlacement kSpellPlacements[] = {SpellPlacement::Stacked, SpellPlacement::Spread};
+
+const char* PlacementName(SpellPlacement placement)
+{
+    return placement == SpellPlacement::Stacked ? "stacked" : "spread";
+}
+
+Vec3 CharacterPoint(const Street& street)
+{
+    const Vec3 forward = Norm(Sub(street.at, street.eye));
+    const Vec3 ahead = Add(street.eye, Scaled(forward, kCharacterAhead));
+    return {ahead.x, ahead.y, street.ground.z};
+}
+
+Vec3 SpellPosition(const Street& street, SpellPlacement placement, uint32_t index)
+{
+    const Vec3 forward = Norm(Sub(street.at, street.eye));
+    const Vec3 right = Norm(Cross(forward, kWorldUp));
+    const Vec3 lift = {0, 0, kSpellHeight};
+    if (placement == SpellPlacement::Stacked)
+    {
+        const Vec3 character = Add(CharacterPoint(street), lift);
+        if (index == 0)
+            return character;
+        const float angle = 2.0f * kPi * (index - 1) / (kMostSpellsMeasured - 1);
+        return Add(character, Add(Scaled(forward, kSpellRingRadius * std::cos(angle)),
+                                  Scaled(right, kSpellRingRadius * std::sin(angle))));
+    }
+    const float ahead = kSpreadNearest + (kSpreadFarthest - kSpreadNearest) * index / (kMostSpellsMeasured - 1);
+    const float side = (index % 2 == 0) ? -kSpreadSide : kSpreadSide;
+    const Vec3 onGround = Add(street.eye, Add(Scaled(forward, ahead), Scaled(right, side)));
+    return {onGround.x, onGround.y, street.ground.z + kSpellHeight};
+}
+
+bool BoundSpellLight(const FrameInputs& inputs, const Config& config, Vec3 position, float reach,
+                     LocalPointLight& bound)
+{
+    LocalPointLight light = {};
+    light.position[0] = position.x;
+    light.position[1] = position.y;
+    light.position[2] = position.z;
+    std::memcpy(light.color, kSpellColor, sizeof(light.color));
+    light.attenuation[0] = 1.0f;
+    light.attenuation[2] = kSpellCutoffShare / (reach * reach);
+    light.source = LocalLightSource::Spell;
+    LocalLightInputs alone;
+    if (!engine::SelectLocalPointLight(alone, light, inputs.camPos, LocalLightUpload(config, inputs.mapId)) ||
+        alone.pointLightCount != 1)
+        return false;
+    bound = alone.pointLights[0];
+    return true;
+}
+
+bool SpellCostInputs(const Street& street, const float* projection, const D3DVIEWPORT9& viewport,
+                     const Config& config, uint32_t lamps, const SpellSize& size, SpellPlacement placement,
+                     uint32_t spells, FrameInputs& inputs)
+{
+    inputs = StreetInputs(street, FogSource::Derived, projection, viewport);
+    inputs.ambientColor = kNightAmbient;
+    inputs.directColor = kNightDirect;
+    const Vec3 character = CharacterPoint(street);
+    inputs.cameraFocus[0] = character.x;
+    inputs.cameraFocus[1] = character.y;
+    inputs.cameraFocus[2] = character.z;
+    if (lamps > 0 && !AddElwynnLamps(inputs, street, kAheadOfTheCamera))
+        return false;
+    if (inputs.localLights.pointLightCount != lamps)
+        return false;
+    for (uint32_t i = 0; i < spells; ++i)
+    {
+        LocalPointLight bound;
+        if (inputs.localLights.pointLightCount >= kMaxUploadedLights ||
+            !BoundSpellLight(inputs, config, SpellPosition(street, placement, i), size.reach, bound))
+            return false;
+        inputs.localLights.pointLights[inputs.localLights.pointLightCount++] = bound;
+    }
+    return true;
+}
+
+Config SpellCostConfig(int quality)
+{
+    Config config;
+    config.quality = quality;
+    config.logLevel = kShippedLogLevel;
+    config.overlay = false;
+    config.dataMode = 0;
+    config.spellLights = true;
+    return config;
+}
+
+float Milliseconds(const GpuTime& time)
+{
+    return time.frames > 0 ? time.medianMs : 0.0f;
+}
+
+float FogShare(const FogPassTimes& times)
+{
+    return Milliseconds(times.march) + Milliseconds(times.temporal) + Milliseconds(times.composite);
+}
+
+float SurfaceShare(const FogPassTimes& times)
+{
+    return Milliseconds(times.surfaceLights) + Milliseconds(times.sceneCopy);
+}
+
+struct SpellCostRow
+{
+    uint32_t spells;
+    bool inFog;
+    uint32_t pointLights;
+};
+
+void PrintSpellCostRow(int quality, uint32_t lamps, const SpellSize& size, SpellPlacement placement,
+                       const SpellCostRow& row, const FogPassTimes& times, const FogPassTimes& base, float noise)
+{
+    const uint32_t spells = row.spells;
+    std::printf("%d,%u,%u,%s,%s,%d,%u", quality, lamps, spells, size.name, PlacementName(placement), row.inFog ? 1 : 0,
+                row.pointLights);
+    for (const GpuTime* time :
+         {&times.fog, &times.march, &times.temporal, &times.sceneCopy, &times.surfaceLights, &times.composite})
+    {
+        if (time->frames > 0)
+            std::printf(",%.3f", time->medianMs);
+        else
+            std::printf(",-");
+    }
+    const float added = Milliseconds(times.fog) - Milliseconds(base.fog);
+    if (spells == 0)
+        std::printf(",0,-");
+    else if (std::fabs(added) <= noise)
+        std::printf(",within noise,within noise");
+    else
+        std::printf(",%.3f,%.3f", added, added / spells);
+    std::printf(",%.3f,%.3f,%u\n", FogShare(times) - FogShare(base), SurfaceShare(times) - SurfaceShare(base),
+                times.fog.frames);
+    std::fflush(stdout);
+}
+
+void DescribeSpellLightSets(const Street& street, const float* projection, const D3DVIEWPORT9& viewport)
+{
+    const Config config = SpellCostConfig(Config{}.quality);
+    std::printf("night light: ambient %08X, direct %08X; character %.1f yd ahead of the eye on the ground; spell "
+                "colour %.2f %.2f %.2f at SpellLightIntensity %.2f\n",
+                kNightAmbient, kNightDirect, kCharacterAhead, kSpellColor[0], kSpellColor[1], kSpellColor[2],
+                config.spellLightIntensity);
+    for (const SpellSize& size : kSpellSizes)
+        for (SpellPlacement placement : kSpellPlacements)
+        {
+            FrameInputs inputs;
+            if (!SpellCostInputs(street, projection, viewport, config, 0, size, placement, kMostSpellsMeasured,
+                                 inputs))
+                continue;
+            char name[64];
+            std::snprintf(name, sizeof(name), "%s %s, nominal reach %.0f yd", size.name, PlacementName(placement),
+                          size.reach);
+            DescribeLights(name, inputs);
+        }
+    FrameInputs lamps = StreetInputs(street, FogSource::Derived, projection, viewport);
+    if (AddElwynnLamps(lamps, street, kAheadOfTheCamera))
+        DescribeLights("lamps8 (Elwynn)", lamps);
+}
+
+std::string LoadedD3d9()
+{
+    char path[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameA(GetModuleHandleA("d3d9.dll"), path, MAX_PATH);
+    return std::string(path, length);
+}
+
+struct SpellCostKey
+{
+    int quality;
+    uint32_t lamps;
+    const SpellSize* size;
+    SpellPlacement placement;
+};
+
+struct SpellCostSeries
+{
+    float added[std::size(kSpellCounts)] = {};
+    float surfacesOnly[std::size(kSpellCounts)] = {};
+    float noise = 0.0f;
+};
+
+bool MeasureSpellCostSeries(Harness& h, const Street& street, const float* projection, const D3DVIEWPORT9& viewport,
+                            const SpellCostKey& key, SpellCostSeries& series)
+{
+    const Config config = SpellCostConfig(key.quality);
+    Config outOfTheFog = config;
+    outOfTheFog.spellLightsInFog = false;
+    FogPassTimes base;
+    FogPassTimes again;
+    FrameInputs inputs;
+    if (!SpellCostInputs(street, projection, viewport, config, key.lamps, *key.size, key.placement, 0, inputs) ||
+        !MeasurePasses(h, config, inputs, street.eye, base) || !MeasurePasses(h, config, inputs, street.eye, again))
+        return false;
+    series.noise = std::fabs(Milliseconds(base.fog) - Milliseconds(again.fog));
+    const SpellCostRow none = {0, true, inputs.localLights.pointLightCount};
+    PrintSpellCostRow(key.quality, key.lamps, *key.size, key.placement, none, base, base, series.noise);
+    PrintSpellCostRow(key.quality, key.lamps, *key.size, key.placement, none, again, base, series.noise);
+    for (size_t i = 0; i < std::size(kSpellCounts); ++i)
+    {
+        const uint32_t spells = kSpellCounts[i];
+        if (spells == 0)
+            continue;
+        FogPassTimes times;
+        FogPassTimes surfaceTimes;
+        if (!SpellCostInputs(street, projection, viewport, config, key.lamps, *key.size, key.placement, spells,
+                             inputs) ||
+            !MeasurePasses(h, config, inputs, street.eye, times) ||
+            !MeasurePasses(h, outOfTheFog, inputs, street.eye, surfaceTimes))
+            return false;
+        const uint32_t pointLights = inputs.localLights.pointLightCount;
+        PrintSpellCostRow(key.quality, key.lamps, *key.size, key.placement, {spells, true, pointLights}, times, base,
+                          series.noise);
+        PrintSpellCostRow(key.quality, key.lamps, *key.size, key.placement, {spells, false, pointLights},
+                          surfaceTimes, base, series.noise);
+        series.added[i] = Milliseconds(times.fog) - Milliseconds(base.fog);
+        series.surfacesOnly[i] = Milliseconds(surfaceTimes.fog) - Milliseconds(base.fog);
+    }
+    return true;
+}
+
+bool MeasureSpellLightCost(Harness& h)
+{
+    Timer timer;
+    if (!timer.Create(h.dev))
+        return false;
+    D3DADAPTER_IDENTIFIER9 adapter = {};
+    D3DCAPS9 caps = {};
+    h.d3d->GetAdapterIdentifier(0, 0, &adapter);
+    h.dev->GetDeviceCaps(&caps);
+    std::printf("1080p spell light cost: %s; d3d9.dll %s; %s\n", adapter.Description, LoadedD3d9().c_str(),
+                timer.Method());
+    std::printf("pixel shader slots %lu, executed instructions %lu; %d warmup and %d measured frames per case\n",
+                caps.MaxPixelShader30InstructionSlots, caps.MaxPShaderInstructionsExecuted, kWarmupFrames,
+                kMeasuredFrames);
+    float projection[16];
+    StreetProjection(projection);
+    const D3DVIEWPORT9 viewport = kStreetViewport;
+    const Street street = StreetOn(kGameLikeWorldOffset);
+    DescribeSpellLightSets(street, projection, viewport);
+    h.scene = SceneAlong(street);
+    if (!WarmUpGpuClocks(h, timer, street, projection, viewport))
+        return false;
+    h.scene = SceneAlong(street);
+    std::printf("quality,lamps,spells,size,placement,spells_in_fog,point_lights,fog_ms,march_ms,temporal_ms,"
+                "scene_copy_ms,"
+                "surface_lights_ms,composite_ms,added_ms,added_per_spell_ms,fog_share_added_ms,"
+                "surface_share_added_ms,samples\n");
+    const int defaultQuality = Config{}.quality;
+    std::string summary;
+    for (int quality = 1; quality <= 3; ++quality)
+        for (uint32_t lamps : kCostLampCounts)
+            for (const SpellSize& size : kSpellSizes)
+                for (SpellPlacement placement : kSpellPlacements)
+                {
+                    SpellCostSeries series;
+                    if (!MeasureSpellCostSeries(h, street, projection, viewport, {quality, lamps, &size, placement},
+                                                series))
+                        return false;
+                    if (quality != defaultQuality || lamps != kMaxLampLights || placement != SpellPlacement::Stacked)
+                        continue;
+                    const float* added = series.added;
+                    const float* surfacesOnly = series.surfacesOnly;
+                    char line[384];
+                    std::snprintf(line, sizeof(line),
+                                  "  lamps8 %s stacked: +%.3f / +%.3f / +%.3f / +%.3f ms at 2 / 4 / 6 / 8 spells, "
+                                  "SpellLightsInFog=0 +%.3f / +%.3f / +%.3f / +%.3f ms (noise %.3f ms)\n",
+                                  size.name, added[1], added[2], added[3], added[4], surfacesOnly[1],
+                                  surfacesOnly[2], surfacesOnly[3], surfacesOnly[4], series.noise);
+                    summary += line;
+                }
+    std::printf("quality %d (default), fog pass time added by spell lights:\n%s", defaultQuality, summary.c_str());
+    return true;
+}
 }
 
 int RunPerformance(D3DMULTISAMPLE_TYPE samples, const std::function<bool(Harness&)>& measure)

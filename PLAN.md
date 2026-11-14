@@ -243,34 +243,51 @@ a slot 165 times in about two minutes; 111 of them reach under 1 yd and 44 more 
 collector reads any additive glow on a model, not only spells. Under "spells first" each one displaces a lamp that
 lights a street, and the lamp comes back when the speck goes.
 
-**Next: spell slots of their own (agreed with the owner 2026-11-13; unbuilt).**
-1. **Lamps keep all 8 slots.** Spells and effects get a separate set, so a spell can never displace a lamp. This
-   replaces "spells first" between lamps and spells; the instant seating and fades stay inside the spell set.
-2. **Ranked by the light reaching the player's character,** not the camera, and not by who cast it (the collector
-   cannot tell). Self-buffs and anything hitting the character win; a fireball 10 yd away still beats a small glow at
-   the character's feet. Missiles need nothing extra: a missile in flight is a glowing model, ranked frame by frame.
-3. **A minimum size** for a spell slot, about 1.5-2 yd of reach (tune from a log); in the Goldshire log this alone
-   removes about 90% of the candidates.
-4. **Tunable count, `SpellLightSlots`, 0 to a maximum fixed at build** (the shaders and the light texels must reserve
-   it; check 8 fits, `kSurfaceLightShapeFirstTexel` moves). 0 = spell lights off; lamps are never touched whatever the
-   value. Default 4. The performance preset of step 5 picks it (for example Performance 2, default 4, High 6-8).
-5. **Measure the cost before choosing the default.** Empty slots cost nothing: every loop runs to the uploaded count.
-   Lit, the estimate from lamp-sized lights is 0.2-0.9 ms each (780M, 1080p), so 4 lit about 1-3.5 ms in the worst
-   case; spell lights are smaller, the march only evaluates a light along the part of each ray its sphere covers, so
-   real figures should be lower. Unmeasured; a harness scene with 0, 2, 4, 6 and 8 lit spell lights near the camera
-   (`flood8`-style, lit rows) settles it.
-6. **Option, if the cost is too high: spell lights on surfaces only, not in the fog.** Saves the march and composite
-   share. The look: the pool on the ground and grass stays; the glow in the air around the spell (the halo, like
-   headlights in fog) goes, which shows most at night and in thick fog; the spell model's own particles still glow, as
-   the client draws them. A harness image of both, side by side, before deciding.
-7. **Cheaper fog for small lights (to investigate with the measurement):** a closed-form glow per light for spells
-   (constant density across a small sphere, no shadows: one evaluation per pixel per light instead of per march step);
-   Phase 4 item 3 (lit variants only inside the lights' rectangle); Phase 7 item 1 (froxels compute the lights once per
-   cell instead of per pixel and step).
+**Spell slots of their own (agreed with the owner 2026-11-13; built and measured 2026-11-14, uncommitted, not installed,
+not played).** Design and evidence in README.md, Spell slots of their own.
+1. **Lamps keep all 8 slots.** Built. Spells and effects have a pool and a seat set of their own after the lamps, so a
+   spell never displaces a lamp; "spells first" is gone. The instant seating and the 0.05 s / 0.15 s fades live in the
+   spell set. The 22 generic lamp stabiliser checks pass unedited, and a Goldshire-shaped walk (24 drifting lamps, a
+   shield, 80 short-lived specks) uploads the lamps of the run without spells in every frame.
+2. **Ranked by the light reaching the player's character.** Built: `peak / max(a0 + a1 d + a2 d^2, 1)` at 1 yd above
+   `FrameInputs.cameraFocus` (`World::s_currentWorldPos` `0x00CD7778`, the unit the camera follows). A glow just over
+   the minimum size standing on the character outranks a fireball 10 yd away; a size term would change that.
+3. **A minimum size.** Built: 1.5 yd of reach at `SpellLightIntensity` 1 (`kSpellLightMinReach`), whatever the slider;
+   to be re-read from the next Goldshire log, which prints the reaches.
+4. **`SpellLightSlots`, 0 to 8, default 4.** Built: 16 uploaded lights (light texture 64x1, shape texels from 48, one
+   layout header shared by the CPU and the shaders). 0 = spell lights off; lamps are never touched. A stronger spell
+   takes a full set's weakest seat on the next capture while the replaced light fades out beside it, so up to 8 spell
+   lights are uploaded for 0.15 s (in the Goldshire walk at most 8 and 2.72 a frame on average, against 4 and 2.13
+   with the hard cap; a challenge waits while all 8 are in use, so swaps stay one for one; with
+   `kSpellLightsSeatOverFadingLights` false the set is a hard cap of `SpellLightSlots` and the newcomer waits 0.15 s).
+   The performance preset of step 5 is still to pick it.
+5. **Cost measured** (`vfog_harness --scene spell-light-cost`, 1080p street at night, Radeon 780M under DXVK, quality 2,
+   8 lamps, harness only): each lit spell light adds to the fog pass
 
-Open from the review of this work: the candidate pool size follows `SpellLightIntensity`; hue wash at high
-`SpellSurfaceLights`; a few weak harness checks; `vfog_harness --filter spell` fails "a spell light lights the ground
-... exactly as before" on HEAD too (filter order; the full run passes).
+   | Spell lights | shield (8 yd), stacked | shield, spread | large (20 yd), stacked | large, spread |
+   |---|---|---|---|---|
+   | 2 | +1.13 ms | +1.42 ms | +3.38 ms | +3.48 ms |
+   | 4 | +2.03 ms | +2.05 ms | +5.58 ms | +5.66 ms |
+   | 8 | +4.18 ms | +2.75 ms | +9.73 ms | +8.69 ms |
+
+   about +0.5 ms per shield-sized light and +1.2-1.7 ms per large one, 93-97% of it in the fog passes (about 90% in
+   the march alone); the surface pass and its copy add 0.1-0.3 ms. Default 4 kept for now; the owner decides after
+   playing.
+6. **Spell lights on surfaces only.** Built as `SpellLightsInFog` (0/1, default 1): with 0 the march and composite loop
+   over the lamps only (`c53.x`), the surface pass over all lights (`c53.w`). The fog image of a lamp and a spell with
+   0 is the lamp's alone pixel for pixel, and the spell's pool on the ground stays (checks). The side-by-side harness
+   images are `spell-lights-in-fog-0.png` and `-1.png` in the harness output. Its saving is the fog share above;
+   measured in a later run of the same scene (base 10.3 ms, a slower GPU state than the table's 8.6 ms), 4 spell
+   lights add 2.8-6.8 ms in the fog and 0.24-0.68 ms with 0, 8 add 3.5-11.9 ms and 0.2-1.1 ms.
+7. **Cheaper fog for small lights.** Not started: a closed-form glow per spell light, Phase 4 item 3, Phase 7 item 1.
+
+In game, after an install on the owner's word: `CoAGraphics.log` at `LogLevel=2` in Goldshire for the lamp set's
+activity, spell seatings and replacements per minute (one line a minute), the too-small count and reaches, and pass
+times with `SpellLightSlots` 0 and 4 and `SpellLightsInFog` 0 and 1.
+
+Open from the review of this work: hue wash at high `SpellSurfaceLights`; a few weak harness checks;
+`vfog_harness --filter spell` fails "a spell light lights the ground ... exactly as before" on HEAD too (filter order;
+the full run passes).
 
 ### Fog near the character (owner's question, 2026-11-13; waiting on a screenshot)
 

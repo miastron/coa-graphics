@@ -94,14 +94,12 @@ float LinearChannel(float channel, float peak)
     return std::pow(gammaChannel / peak, kLocalLightGamma) * peak;
 }
 
-bool Precedes(const LocalPointLight& a, const LocalPointLight& b, const float cameraPosition[3])
+bool Precedes(const LocalPointLight& a, const LocalPointLight& b, const float rankPoint[3])
 {
-    if (engine::OutranksBySource(a, b) || engine::OutranksBySource(b, a))
-        return engine::OutranksBySource(a, b);
     if (a.rankPriority != b.rankPriority)
         return a.rankPriority > b.rankPriority;
-    const double aDistance = SquaredDistance(a.position, cameraPosition);
-    const double bDistance = SquaredDistance(b.position, cameraPosition);
+    const double aDistance = SquaredDistance(a.position, rankPoint);
+    const double bDistance = SquaredDistance(b.position, rankPoint);
     if (aDistance != bDistance)
         return aDistance < bDistance;
     for (int i = 0; i < 3; ++i)
@@ -116,20 +114,20 @@ bool Precedes(const LocalPointLight& a, const LocalPointLight& b, const float ca
     return false;
 }
 
-bool InsertRankedLight(LocalPointLight* list, uint32_t& count, uint32_t capacity, const LocalPointLight& candidate,
-                       const float cameraPosition[3])
+uint32_t InsertRankedLight(LocalPointLight* list, uint32_t& count, uint32_t capacity,
+                           const LocalPointLight& candidate, const float rankPoint[3])
 {
     uint32_t index = 0;
-    while (index < count && !Precedes(candidate, list[index], cameraPosition))
+    while (index < count && !Precedes(candidate, list[index], rankPoint))
         ++index;
     if (index == capacity)
-        return false;
+        return capacity;
     const uint32_t newCount = std::min(count + 1, capacity);
     for (uint32_t i = newCount - 1; i > index; --i)
         list[i] = list[i - 1];
     list[index] = candidate;
     count = newCount;
-    return true;
+    return index;
 }
 
 struct GridOffset
@@ -421,33 +419,103 @@ LocalLightCapture CapturePointLightTableGuarded(uintptr_t sceneSlot, const Local
 bool CandidateInputsValid(const LocalLightInputs& out, const LocalPointLight& light, const float cameraPosition[3],
                           const PointLightUpload& upload)
 {
-    return out.pointLightCount <= kMaxLocalPointLights && out.candidateCount <= kLocalLightCandidatePool &&
+    return out.spellLightCount <= std::min(out.pointLightCount, kMaxSpellLights) &&
+           engine::LampLightCount(out) <= kMaxLampLights && out.candidateCount <= kLocalLightCandidatePool &&
+           out.spellCandidateCount <= kSpellLightCandidatePool &&
            ValidVector(cameraPosition, -kMaxWorldCoordinate, kMaxWorldCoordinate) &&
            ValidVector(light.position, -kMaxWorldCoordinate, kMaxWorldCoordinate) &&
            ValidVector(light.color, 0.0f, kMaxLightComponent) && std::isfinite(upload.intensity) &&
            upload.intensity >= 0.0f && std::isfinite(upload.reach) && upload.reach >= 0.0f;
 }
 
-bool BoundCandidate(const LocalPointLight& light, const PointLightUpload& upload, LocalPointLight& candidate)
+bool IsSpell(const LocalPointLight& light)
+{
+    return light.source == LocalLightSource::Spell;
+}
+
+float BoundReachAtUnitIntensity(const LocalPointLight& bound)
+{
+    return engine::PointLightCutoff(bound.uploadedColor, bound.attenuation, bound.surfaceShare);
+}
+
+LocalLightSelection BoundCandidate(const LocalPointLight& light, const PointLightUpload& upload,
+                                   LocalPointLight& candidate)
 {
     candidate = light;
     const PointLightUpload sourceUpload = engine::SourceUpload(upload, light.source);
     engine::UploadedPointLightColor(candidate.color, sourceUpload, candidate.uploadedColor);
     candidate.surfaceShare = engine::UnscaledShareOfUploadedColor(candidate, sourceUpload);
     candidate.cutoff = engine::PointLightCutoff(candidate.uploadedColor, candidate.attenuation, sourceUpload.reach);
-    return candidate.cutoff > 0.0f;
+    if (IsSpell(candidate) && !(BoundReachAtUnitIntensity(candidate) >= kSpellLightMinReach))
+        return LocalLightSelection::TooSmall;
+    return candidate.cutoff > 0.0f ? LocalLightSelection::Selected : LocalLightSelection::TooFaint;
 }
 
-LocalLightSelection RankCandidate(LocalLightInputs& out, const LocalPointLight& candidate,
-                                  const float cameraPosition[3])
+LocalLightSelection BoundAndCounted(LocalLightInputs& out, const LocalPointLight& light,
+                                    const PointLightUpload& upload, LocalPointLight& candidate)
+{
+    const LocalLightSelection bound = BoundCandidate(light, upload, candidate);
+    if (bound == LocalLightSelection::TooSmall)
+        ++out.skippedSmallSpells;
+    return bound;
+}
+
+uint32_t UploadedSpellSlots(const PointLightUpload& upload)
+{
+    return std::min(upload.spellSlots, kMaxSpellLights);
+}
+
+void ComposeUploadedLights(LocalLightInputs& out, const PointLightUpload& upload)
+{
+    const uint32_t lamps = std::min(out.candidateCount, kMaxLampLights);
+    const uint32_t spells = std::min(out.spellCandidateCount, UploadedSpellSlots(upload));
+    std::copy(out.candidates, out.candidates + lamps, out.pointLights);
+    std::copy(out.spellCandidates, out.spellCandidates + spells, out.pointLights + lamps);
+    out.pointLightCount = lamps + spells;
+    out.spellLightCount = spells;
+}
+
+LocalLightSelection Verdict(uint32_t index, uint32_t pool, uint32_t uploaded)
+{
+    if (index < uploaded)
+        return LocalLightSelection::Selected;
+    return index < pool ? LocalLightSelection::PooledOnly : LocalLightSelection::OutsidePool;
+}
+
+LocalLightSelection RankLamp(LocalLightInputs& out, const LocalPointLight& candidate, const float cameraPosition[3])
 {
     LocalPointLight ranked = candidate;
     ranked.rankPriority = engine::LocalLightPriority(ranked, cameraPosition);
-    const bool pooled =
+    const uint32_t index =
         InsertRankedLight(out.candidates, out.candidateCount, kLocalLightCandidatePool, ranked, cameraPosition);
-    if (InsertRankedLight(out.pointLights, out.pointLightCount, kMaxLocalPointLights, ranked, cameraPosition))
-        return LocalLightSelection::Selected;
-    return pooled ? LocalLightSelection::PooledOnly : LocalLightSelection::OutsidePool;
+    return Verdict(index, kLocalLightCandidatePool, kMaxLampLights);
+}
+
+LocalLightSelection RankSpell(LocalLightInputs& out, const LocalPointLight& candidate, const float characterPoint[3],
+                              const PointLightUpload& upload)
+{
+    LocalPointLight ranked = candidate;
+    ranked.rankPriority = engine::SpellLightRank(ranked, characterPoint);
+    const uint32_t index = InsertRankedLight(out.spellCandidates, out.spellCandidateCount, kSpellLightCandidatePool,
+                                             ranked, characterPoint);
+    return Verdict(index, kSpellLightCandidatePool, UploadedSpellSlots(upload));
+}
+
+const float* UsableFocus(const float focus[3], const float cameraPosition[3])
+{
+    return ValidVector(focus, -kMaxWorldCoordinate, kMaxWorldCoordinate) ? focus : cameraPosition;
+}
+
+LocalLightSelection RankCandidate(LocalLightInputs& out, const LocalPointLight& candidate,
+                                  const float cameraPosition[3], const float focus[3], const PointLightUpload& upload)
+{
+    float characterPoint[3];
+    engine::CharacterLightPoint(UsableFocus(focus, cameraPosition), characterPoint);
+    const LocalLightSelection selection = IsSpell(candidate) ? RankSpell(out, candidate, characterPoint, upload)
+                                                             : RankLamp(out, candidate, cameraPosition);
+    if (selection != LocalLightSelection::OutsidePool)
+        ComposeUploadedLights(out, upload);
+    return selection;
 }
 
 LocalLightSelection SelectInView(LocalLightInputs& out, const LocalPointLight& light, const LocalLightCamera& camera,
@@ -456,11 +524,12 @@ LocalLightSelection SelectInView(LocalLightInputs& out, const LocalPointLight& l
     LocalPointLight candidate;
     if (!CandidateInputsValid(out, light, camera.position, upload))
         return LocalLightSelection::InvalidInputs;
-    if (!BoundCandidate(light, upload, candidate))
-        return LocalLightSelection::TooFaint;
+    const LocalLightSelection bound = BoundAndCounted(out, light, upload, candidate);
+    if (bound != LocalLightSelection::Selected)
+        return bound;
     if (!PointLightMeetsView(candidate, camera))
         return LocalLightSelection::OutsideView;
-    return RankCandidate(out, candidate, camera.position);
+    return RankCandidate(out, candidate, camera.position, camera.focus, upload);
 }
 }
 
@@ -553,12 +622,37 @@ double LocalLightPriority(const LocalPointLight& light, const float cameraPositi
     return PeakColor(light.uploadedColor) / std::max(denominator, 1.0);
 }
 
+void CharacterLightPoint(const float focus[3], float point[3])
+{
+    point[0] = focus[0];
+    point[1] = focus[1];
+    point[2] = focus[2] + kCharacterLightHeight;
+}
+
+double SpellLightRank(const LocalPointLight& light, const float characterPoint[3])
+{
+    return LocalLightPriority(light, characterPoint);
+}
+
+float SpellLightReachAtUnitIntensity(const LocalPointLight& light, const PointLightUpload& upload)
+{
+    LocalPointLight bound;
+    BoundCandidate(light, upload, bound);
+    return BoundReachAtUnitIntensity(bound);
+}
+
+uint32_t LampLightCount(const LocalLightInputs& lights)
+{
+    return lights.pointLightCount - std::min(lights.spellLightCount, lights.pointLightCount);
+}
+
 bool SelectLocalPointLight(LocalLightInputs& out, const LocalPointLight& light, const float cameraPosition[3],
                            const PointLightUpload& upload)
 {
     LocalPointLight candidate;
-    return CandidateInputsValid(out, light, cameraPosition, upload) && BoundCandidate(light, upload, candidate) &&
-           RankCandidate(out, candidate, cameraPosition) == LocalLightSelection::Selected;
+    return CandidateInputsValid(out, light, cameraPosition, upload) &&
+           BoundAndCounted(out, light, upload, candidate) == LocalLightSelection::Selected &&
+           RankCandidate(out, candidate, cameraPosition, cameraPosition, upload) == LocalLightSelection::Selected;
 }
 
 bool SelectLocalPointLightInView(LocalLightInputs& out, const LocalPointLight& light,
@@ -573,11 +667,6 @@ LocalLightSelection SelectLocalPointLightInViewFor(LocalLightInputs& out, const 
     return SelectInView(out, light, camera, upload);
 }
 
-bool OutranksBySource(const LocalPointLight& light, const LocalPointLight& other)
-{
-    return light.source == LocalLightSource::Spell && other.source != LocalLightSource::Spell;
-}
-
 const char* LocalLightSelectionName(LocalLightSelection selection)
 {
     switch (selection)
@@ -585,11 +674,13 @@ const char* LocalLightSelectionName(LocalLightSelection selection)
     case LocalLightSelection::Selected:
         return "selected";
     case LocalLightSelection::PooledOnly:
-        return "in the candidate pool, outside the eight brightest";
+        return "in the candidate pool, outside the uploaded slots";
     case LocalLightSelection::InvalidInputs:
         return "invalid position, colour or upload";
     case LocalLightSelection::TooFaint:
         return "too faint to reach anything";
+    case LocalLightSelection::TooSmall:
+        return "reach at SpellLightIntensity 1 under the minimum for a spell slot";
     case LocalLightSelection::OutsideView:
         return "sphere outside the view";
     case LocalLightSelection::OutsidePool:

@@ -480,7 +480,7 @@ SpellRejectionLog& RejectionLog()
 }
 
 void NoteSpellSelection(const SpellLightCollector& lights, uintptr_t model, LocalLightSelection selection,
-                        SpellRejection* seen, uint32_t& seenCount)
+                        float unitReach, SpellRejection* seen, uint32_t& seenCount)
 {
     SpellRejectionLog& log = RejectionLog();
     LocalLightSelection previous = LocalLightSelection::Selected;
@@ -494,6 +494,10 @@ void NoteSpellSelection(const SpellLightCollector& lights, uintptr_t model, Loca
     if (selection == LocalLightSelection::Selected)
         VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: candidate selected again", static_cast<unsigned>(model),
                      lights.PublishedFrame(), lights.PublishedSeconds());
+    else if (selection == LocalLightSelection::TooSmall)
+        VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: candidate rejected, %s: %.2f yd, minimum %.2f yd",
+                     static_cast<unsigned>(model), lights.PublishedFrame(), lights.PublishedSeconds(),
+                     engine::LocalLightSelectionName(selection), unitReach, kSpellLightMinReach);
     else
         VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: candidate rejected, %s", static_cast<unsigned>(model),
                      lights.PublishedFrame(), lights.PublishedSeconds(), engine::LocalLightSelectionName(selection));
@@ -643,7 +647,7 @@ bool ObserveMeshBatchDraw(SpellLightCollector& lights, uintptr_t sceneRender, ui
 uint32_t AddSpellLights(LocalLightInputs& out, const SpellLightCollector& lights, const LocalLightCamera& camera,
                         const PointLightUpload& upload)
 {
-    if (!(upload.spellIntensity > 0.0f) || !CapturedLightsUsable(out.capture))
+    if (!(upload.spellIntensity > 0.0f) || upload.spellSlots == 0 || !CapturedLightsUsable(out.capture))
         return 0;
     const bool logged = LogEnabled(LogLevel::Debug);
     SpellRejection seen[kMaxSpellLightModels];
@@ -658,7 +662,11 @@ uint32_t AddSpellLights(LocalLightInputs& out, const SpellLightCollector& lights
         if (selection == LocalLightSelection::Selected)
             ++added;
         if (logged)
-            NoteSpellSelection(lights, lights.Model(i), selection, seen, seenCount);
+            NoteSpellSelection(lights, lights.Model(i), selection,
+                               selection == LocalLightSelection::TooSmall
+                                   ? SpellLightReachAtUnitIntensity(light, upload)
+                                   : 0.0f,
+                               seen, seenCount);
     }
     if (logged)
     {

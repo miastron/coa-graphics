@@ -426,7 +426,7 @@ void PublishSpellLights()
     const Config& cfg = GlobalConfig().Get();
     GlobalSpellLights().Publish(SpellLightFrameSeconds());
     const bool observed = g_spellLightHooksInstalled && cfg.enable && cfg.localLights && cfg.spellLights &&
-                          cfg.spellLightIntensity > 0.0f;
+                          cfg.spellLightIntensity > 0.0f && cfg.spellLightSlots > 0;
     g_spellLightsObserved = observed ? 1 : 0;
 }
 
@@ -757,7 +757,7 @@ WaterInputs g_testWaterInputs = {};
 
 bool TestWaterFrameInputs(FrameInputs& in)
 {
-    in = g_testWaterFrame;
+    std::memcpy(&in, &g_testWaterFrame, sizeof(in));
     return true;
 }
 
@@ -2982,7 +2982,7 @@ void SetTestClientStockFog(const engine::StockFog& fog)
 
 void UseTestWaterClient(const FrameInputs& in, const WaterInputs& water)
 {
-    g_testWaterFrame = in;
+    std::memcpy(&g_testWaterFrame, &in, sizeof(in));
     g_testWaterInputs = water;
     g_waterClient = &kTestWaterClient;
     g_waterHooksInstalled = true;

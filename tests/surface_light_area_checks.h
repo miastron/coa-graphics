@@ -169,11 +169,11 @@ void CheckLampSpheresProjectOntoTheView()
     const float aloneAndBarelyOn = SurfaceLightRadius(barelyOn, 1);
     std::printf("     surface reach of the lamp: %.1f yd at strength 1, %.1f yd alone at %.3f, %.1f yd among eight "
                 "at %.3f\n",
-                SurfaceLightRadius(shipped, kMaxLocalPointLights), aloneAndBarelyOn, kBarelyOn,
-                SurfaceLightRadius(barelyOn, kMaxLocalPointLights), kBarelyOn);
-    Check(SurfaceLightRadius(shipped, kMaxLocalPointLights) == kElwynnLampCutoff && aloneAndBarelyOn > 0.0f &&
+                SurfaceLightRadius(shipped, kMaxLampLights), aloneAndBarelyOn, kBarelyOn,
+                SurfaceLightRadius(barelyOn, kMaxLampLights), kBarelyOn);
+    Check(SurfaceLightRadius(shipped, kMaxLampLights) == kElwynnLampCutoff && aloneAndBarelyOn > 0.0f &&
               aloneAndBarelyOn < kElwynnLampCutoff &&
-              SurfaceLightRadius(barelyOn, kMaxLocalPointLights) > aloneAndBarelyOn,
+              SurfaceLightRadius(barelyOn, kMaxLampLights) > aloneAndBarelyOn,
           "a lamp reaches surfaces as far as its sphere at the shipped strength, less far when its strength leaves "
           "it under the shader's faintest light sooner, and farther among lamps that may add up");
     Check(AreaOf({Lamp(0, 0, kInsideTheSphere, kInvisiblyFaint)}, projection).Empty() &&

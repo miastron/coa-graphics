@@ -28,7 +28,7 @@ static const float kShadowedGroundShare = 0.7;
 static const float kLightThatUndoesShadow = 0.1;
 static const float kSteepestGround = 0.5;
 static const float kFlatGround = 0.8;
-static const int kSurfaceLightShapeFirstTexel = 24;
+static const int kSurfaceLightShapeFirstTexel = VF_LOCAL_LIGHT_SHAPE_FIRST_TEXEL;
 static const float kSpellAlbedoChroma = 0.0;
 static const float kSpellFacingOnThinSurfaces = 0.6;
 static const float kThinSurfaceSpan = 6;
@@ -319,7 +319,7 @@ float4 main(float2 pixelIndex : VPOS) : COLOR0
         thin = ThinSurface(pixel, position.z);
     float3 lampLight = 0;
     float3 spellLight = 0;
-    [loop] for (int index = 0; index < LocalLightCount(); ++index)
+    [loop] for (int index = 0; index < SurfaceLightCount(); ++index)
     {
         float4 shape = SurfaceLightShape(index);
         [branch] if (LitBySpell(shape))

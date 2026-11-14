@@ -74,9 +74,9 @@ void CheckLocalLightInputs()
         engine::SelectLocalPointLight(forwards, PointLightFixture(static_cast<float>(i)), camera, {});
         engine::SelectLocalPointLight(backwards, PointLightFixture(static_cast<float>(15 - i)), camera, {});
     }
-    bool strongest = forwards.pointLightCount == kMaxLocalPointLights &&
-                     backwards.pointLightCount == kMaxLocalPointLights;
-    for (uint32_t i = 0; i < kMaxLocalPointLights; ++i)
+    bool strongest = forwards.pointLightCount == kMaxLampLights &&
+                     backwards.pointLightCount == kMaxLampLights;
+    for (uint32_t i = 0; i < kMaxLampLights; ++i)
         strongest = strongest && forwards.pointLights[i].position[0] == static_cast<float>(i) &&
                     backwards.pointLights[i].position[0] == static_cast<float>(i);
     bool pooled = forwards.candidateCount == 16 && backwards.candidateCount == 16;
@@ -92,7 +92,7 @@ void CheckLocalLightInputs()
     bool present = false;
     for (uint32_t i = 0; i < forwards.pointLightCount; ++i)
         present = present || forwards.pointLights[i].position[0] == 40.0f;
-    Check(brighterSelected && present && forwards.pointLightCount == kMaxLocalPointLights,
+    Check(brighterSelected && present && forwards.pointLightCount == kMaxLampLights,
           "point-light selection accounts for brightness as well as distance");
     light = PointLightFixture(1000.0f);
     const bool farSelected = engine::SelectLocalPointLight(forwards, light, camera, {});
@@ -100,7 +100,7 @@ void CheckLocalLightInputs()
                            LocalNear(forwards.candidates[17].uploadedColor[0], 1.0f);
     light.position[0] = InvalidLocalLightFloat();
     const bool invalidSelected = engine::SelectLocalPointLight(forwards, light, camera, {});
-    Check(!farSelected && farPooled && !invalidSelected && forwards.pointLightCount == kMaxLocalPointLights,
+    Check(!farSelected && farPooled && !invalidSelected && forwards.pointLightCount == kMaxLampLights,
           "a far point light joins the candidate pool at full strength behind the nearer eight, and an invalid "
           "position is rejected");
 
@@ -428,7 +428,7 @@ void CheckTruncatedWalkKeepsLightsNearTheCamera()
     std::memcpy(camera.position, kCameraInLastCell, sizeof(camera.position));
     LocalLightInputs walked;
     const LocalLightCapture capture = CaptureTableFrom(*table, camera, walked);
-    Check(capture == LocalLightCapture::TableTruncated && walked.pointLightCount == kMaxLocalPointLights &&
+    Check(capture == LocalLightCapture::TableTruncated && walked.pointLightCount == kMaxLampLights &&
               walked.pointLights[0].nativeId == reinterpret_cast<uintptr_t>(&beside),
           "a table beyond 8192 nodes is walked outward from the camera's own grid cell, so the light beside the "
           "camera survives the truncation even in the last bucket");
@@ -476,7 +476,7 @@ void CheckPointLightTableCapture()
     const LocalLightCapture truncated = CaptureTable(*longTable, truncatedWalk);
     Check(truncated == LocalLightCapture::TableTruncated &&
               truncatedWalk.capture == LocalLightCapture::TableTruncated &&
-              truncatedWalk.pointLightCount == kMaxLocalPointLights &&
+              truncatedWalk.pointLightCount == kMaxLampLights &&
               truncatedWalk.candidateCount == kLocalLightCandidatePool,
           "a table beyond 8192 nodes is truncated, not rejected: the lights walked so far stay usable");
 

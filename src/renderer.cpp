@@ -96,7 +96,7 @@ namespace
 constexpr UINT kPixelConstants = 105;
 constexpr UINT kSurfaceLightRegister = 100;
 constexpr UINT kSurfaceLightRegisters = 5;
-constexpr uint32_t kSurfaceLightShapeFirstTexel = 3 * kMaxLocalPointLights;
+constexpr uint32_t kSurfaceLightShapeFirstTexel = VF_LOCAL_LIGHT_SHAPE_FIRST_TEXEL;
 constexpr DWORD kSceneBeforeLightsStage = 1;
 constexpr DWORD kLocalLightStage = 8;
 constexpr UINT kSampleSideRegister = 99;
@@ -163,7 +163,7 @@ constexpr float kMinLoggedLightWeight = 0.005f;
 constexpr unsigned kLocalLightSetSettleFrames = 30;
 constexpr uint64_t kLightIdMixMultiplier = 0x9E3779B97F4A7C15ull;
 constexpr unsigned kLightSetCaptureShift = 32;
-constexpr size_t kCaptureRejectionText = 160;
+constexpr size_t kCaptureRejectionText = 256;
 
 const D3DRENDERSTATETYPE kRenderStates[] = {
     D3DRS_ZENABLE,          D3DRS_ZWRITEENABLE,  D3DRS_ALPHATESTENABLE,   D3DRS_ALPHABLENDENABLE,
@@ -384,6 +384,26 @@ uint32_t SpellLightCount(const LocalLightInputs& lights, uint32_t uploaded)
     return count;
 }
 
+uint32_t FogLightCount(const Config& cfg, const LocalLightInputs& lights, uint32_t uploaded)
+{
+    return cfg.spellLightsInFog ? uploaded : uploaded - SpellLightCount(lights, uploaded);
+}
+
+float LightReachLimit(const Float4* lightData, uint32_t count)
+{
+    float limit = 0.0f;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const Float4& positionRadius = lightData[i * 3];
+        const double x = positionRadius.x;
+        const double y = positionRadius.y;
+        const double z = positionRadius.z;
+        const float reach = static_cast<float>(std::sqrt(x * x + y * y + z * z) + positionRadius.w + 0.001);
+        limit = std::max(limit, std::nextafter(reach, std::numeric_limits<float>::infinity()));
+    }
+    return limit;
+}
+
 uint64_t UploadedLightSet(const LocalLightInputs& lights, uint32_t uploaded)
 {
     uint64_t set = uploaded - SpellLightCount(lights, uploaded) +
@@ -398,8 +418,12 @@ void DescribeLightPool(const LocalLightInputs& lights, uint32_t uploaded, char* 
 {
     size_t written = 0;
     text[0] = '\0';
-    if (lights.candidateCount > uploaded)
-        written += static_cast<size_t>(std::snprintf(text, size, ", %u in view", lights.candidateCount));
+    if (lights.candidateCount > engine::LampLightCount(lights))
+        written += static_cast<size_t>(std::snprintf(text, size, ", %u lamps in view", lights.candidateCount));
+    if ((lights.spellCandidateCount || lights.skippedSmallSpells) && written < size)
+        written += static_cast<size_t>(std::snprintf(text + written, size - written,
+                                                     ", %u spell candidates, %u too small for a spell slot",
+                                                     lights.spellCandidateCount, lights.skippedSmallSpells));
     if ((lights.skippedDisabled || lights.skippedNonPoint) && written < size)
         written += static_cast<size_t>(std::snprintf(text + written, size - written,
                                                      ", %u disabled and %u non-point nodes skipped",
@@ -436,9 +460,10 @@ float CameraDistance(const LocalPointLight& light, const float* camera)
 
 void LogUploadedLight(uint32_t index, const LocalPointLight& light, const float* camera)
 {
-    VF_LOG_DEBUG("  local light %u: at (%.2f %.2f %.2f), %.1f yd; diffuse (%.4g %.4g %.4g), attenuation %.4g %.4g "
-                 "%.4g, enabled %u; uploaded (%.4g %.4g %.4g), reach %.1f yd",
-                 index, light.position[0], light.position[1], light.position[2], CameraDistance(light, camera),
+    VF_LOG_DEBUG("  local light %u (%s): at (%.2f %.2f %.2f), %.1f yd; diffuse (%.4g %.4g %.4g), attenuation %.4g "
+                 "%.4g %.4g, enabled %u; uploaded (%.4g %.4g %.4g), reach %.1f yd",
+                 index, light.source == LocalLightSource::Spell ? "spell" : "lamp", light.position[0],
+                 light.position[1], light.position[2], CameraDistance(light, camera),
                  light.color[0], light.color[1], light.color[2], light.attenuation[0], light.attenuation[1],
                  light.attenuation[2], light.enabled, light.uploadedColor[0], light.uploadedColor[1],
                  light.uploadedColor[2], light.cutoff);
@@ -696,9 +721,10 @@ void Renderer::LogUploadedLocalLights(const FrameInputs& in, const Config& cfg, 
     char pool[kCaptureRejectionText];
     DescribeLightPool(in.localLights, uploaded, pool, sizeof(pool));
     const PointLightUpload upload = LocalLightUpload(cfg, in.mapId);
-    VF_LOG_INFO("local lights: %u uploaded (%u from spells), brightest %s (%.4g %.4g %.4g), nearest %.1f yd, reach "
-                "x%.3g%s",
-                uploaded, SpellLightCount(in.localLights, uploaded), upload.linear ? "linear" : "gamma", colour[0],
+    const uint32_t spells = SpellLightCount(in.localLights, uploaded);
+    VF_LOG_INFO("local lights: %u uploaded (%u lamps, %u spells of %u spell slots), brightest %s (%.4g %.4g %.4g), "
+                "nearest %.1f yd, reach x%.3g%s",
+                uploaded, uploaded - spells, spells, upload.spellSlots, upload.linear ? "linear" : "gamma", colour[0],
                 colour[1], colour[2], nearest, upload.reach, pool);
     if (detailed)
         for (uint32_t i = 0; i < uploaded; ++i)
@@ -1688,7 +1714,7 @@ SurfaceLightArea AreaOfSurfaceLights(const Float4* lightData, uint32_t count, co
 {
     if (Seam(g_surfacesLitOverTheWholeView, false))
         return WholeViewport(vp);
-    SurfaceLight lights[kMaxLocalPointLights];
+    SurfaceLight lights[kMaxUploadedLights];
     for (uint32_t i = 0; i < count; ++i)
     {
         const Float4& position = lightData[i * 3];
@@ -2066,9 +2092,9 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
                               shadows.count > 0 ? shadowPlan.mapWeight : 0.0f};
     BindSunShadows(dev, in, shadows, shadowToLight, &sunShadow.x);
     BindTerrainShadows(dev, terrainShadows);
-    uint32_t pointLightCount = cfg.localLights ? std::min(in.localLights.pointLightCount, kMaxLocalPointLights) : 0;
-    Float4 localConstants[32] = {};
-    static_assert(std::size(localConstants) == 4 * kMaxLocalPointLights, "three light texels and a shape each");
+    uint32_t pointLightCount = cfg.localLights ? std::min(in.localLights.pointLightCount, kMaxUploadedLights) : 0;
+    Float4 localConstants[VF_LOCAL_LIGHT_TEXTURE_WIDTH] = {};
+    static_assert(std::size(localConstants) == 4 * kMaxUploadedLights, "three light texels and a shape each");
     const float surfaceGain = SurfaceLightGain(SkyIlluminant(in.ambientColor, in.directColor));
     for (uint32_t i = 0; i < pointLightCount; ++i)
     {
@@ -2093,8 +2119,8 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
     {
         if (!m_localLightData && m_localLightRetry.Ready() &&
             !(AttemptCreation(kFogNoise) &&
-              SUCCEEDED(dev->CreateTexture(32, 1, 1, D3DUSAGE_DYNAMIC, D3DFMT_A32B32G32R32F, D3DPOOL_DEFAULT,
-                                           &m_localLightData, nullptr))))
+              SUCCEEDED(dev->CreateTexture(VF_LOCAL_LIGHT_TEXTURE_WIDTH, 1, 1, D3DUSAGE_DYNAMIC,
+                                           D3DFMT_A32B32G32R32F, D3DPOOL_DEFAULT, &m_localLightData, nullptr))))
             m_localLightRetry.Failed();
         D3DLOCKED_RECT locked = {};
         if (m_localLightData && SUCCEEDED(m_localLightData->LockRect(0, &locked, nullptr, D3DLOCK_DISCARD)))
@@ -2105,19 +2131,13 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
         else
             pointLightCount = 0;
     }
-    float marchLightLimit = 0.0f;
-    for (uint32_t i = 0; i < pointLightCount; ++i)
-    {
-        const Float4& positionRadius = localConstants[i * 3];
-        const double x = positionRadius.x;
-        const double y = positionRadius.y;
-        const double z = positionRadius.z;
-        const float limit = static_cast<float>(std::sqrt(x * x + y * y + z * z) + positionRadius.w + 0.001);
-        marchLightLimit = std::max(marchLightLimit, std::nextafter(limit, std::numeric_limits<float>::infinity()));
-    }
+    const uint32_t fogLightCount = FogLightCount(cfg, in.localLights, pointLightCount);
+    const float surfaceLightLimit = LightReachLimit(localConstants, pointLightCount);
+    const float marchLightLimit = LightReachLimit(localConstants, fogLightCount);
     LogUploadedLocalLights(in, cfg, pointLightCount);
-    const Float4 localControl = {static_cast<float>(pointLightCount), marchLightLimit, cfg.localLightPhase, 0.0f};
-    const bool marchesLocalLights = pointLightCount > 0;
+    const Float4 localControl = {static_cast<float>(fogLightCount), marchLightLimit, cfg.localLightPhase,
+                                 static_cast<float>(pointLightCount)};
+    const bool marchesLocalLights = fogLightCount > 0;
     const bool tracesSunShadows = cfg.lightShafts;
     m_drawnMarch = MarchShaders(tracesSunShadows, marchesLocalLights, samplesNoise)[std::clamp(cfg.quality, 1, 3) - 1];
     dev->SetPixelShader(m_drawnMarch);
@@ -2139,7 +2159,7 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
     DrawFullscreenTriangle(dev);
     m_marchTimer.End();
 
-    m_adaptiveLightingHistory = pointLightCount > 0 || m_prevLocalLightCount > 0 || shadows.count > 0 ||
+    m_adaptiveLightingHistory = fogLightCount > 0 || m_prevLocalLightCount > 0 || shadows.count > 0 ||
                                 cfg.noiseAmount > 0.0f || samplesNoise;
     const bool temporalFiltering = cfg.temporal > 0.0f;
     if (timesPasses && temporalFiltering)
@@ -2158,7 +2178,7 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
         surfaceLightStrength > 0.0f ? AreaOfSurfaceLights(localConstants, pointLightCount, proj, vp)
                                     : SurfaceLightArea(),
         surfaceLightStrength,
-        marchLightLimit,
+        surfaceLightLimit,
         in.ambientColor,
         in.directColor,
         {toLightInView[0], toLightInView[1], toLightInView[2]},
@@ -2252,7 +2272,7 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
     else
         m_gpuTimer.End();
     if (pass == FogPass::BeforeTransparents)
-        m_stockFogFit = FitStockFog(fog, in, {composite[0].x, composite[2].w, pointLightCount, cfg.localLightPhase});
+        m_stockFogFit = FitStockFog(fog, in, {composite[0].x, composite[2].w, fogLightCount, cfg.localLightPhase});
 
     if (DepthProbeDue(now))
     {
@@ -2270,7 +2290,7 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
     m_prevMap = in.mapId;
     m_prevLightSlot = in.lightParams.screenEffectSlot;
     m_prevShadowMode = shadowMode;
-    m_prevLocalLightCount = pointLightCount;
+    m_prevLocalLightCount = fogLightCount;
     m_prevTicks = now;
     m_historyValid = temporalFiltering;
     ++m_frame;

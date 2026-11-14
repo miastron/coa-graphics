@@ -1,5 +1,6 @@
 #include "config.h"
 
+#include "engine_lights.h"
 #include "ini_section.h"
 #include "log.h"
 
@@ -46,6 +47,7 @@ const IntSetting kIntSettings[] = {
     {"ClassicPhase", &Config::classicPhase, 0, 1},
     {"OutlandClassicFog", &Config::outlandClassicFog, 0, 1},
     {"NorthrendClassicFog", &Config::northrendClassicFog, 0, 1},
+    {"SpellLightSlots", &Config::spellLightSlots, 0, static_cast<int>(kMaxSpellLights)},
 };
 
 const IntSetting kLookIntSettings[] = {
@@ -126,7 +128,7 @@ const BoolSetting kBoolSettings[] = {
     {"Water", &Config::water},                       {"Multisampling", &Config::multisampling},
     {"ClassicNoise", &Config::classicNoise},       {"TransparentFog", &Config::transparentFog},
     {"SpellLights", &Config::spellLights},           {"LightsFollowObjects", &Config::lightsFollowObjects},
-    {"DecodeLightColours", &Config::decodeLightColours},
+    {"DecodeLightColours", &Config::decodeLightColours}, {"SpellLightsInFog", &Config::spellLightsInFog},
     {"LightShafts", &Config::lightShafts},           {"WorldShadows", &Config::worldShadows},
 };
 

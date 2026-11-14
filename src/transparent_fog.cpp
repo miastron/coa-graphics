@@ -35,7 +35,7 @@ constexpr float kMinLightDistanceSquared = 1.0e-6f;
 constexpr float kMinLightFalloffDenominator = 1.0f;
 constexpr float kLightBoundaryFadeRate = 4.0f;
 constexpr float kMinLightRadius = 1.0e-3f;
-constexpr int kMaxPieceCuts = 2 + 2 * kFogLayers + 2 * static_cast<int>(kMaxLocalPointLights);
+constexpr int kMaxPieceCuts = 2 + 2 * kFogLayers + 2 * static_cast<int>(kMaxUploadedLights);
 
 struct FitRay
 {
@@ -149,8 +149,8 @@ struct FitPointLights
     const LocalPointLight* lights = nullptr;
     uint32_t count = 0;
     float phase = 0.0f;
-    float gains[kMaxLocalPointLights] = {};
-    float relative[kMaxLocalPointLights][3] = {};
+    float gains[kMaxUploadedLights] = {};
+    float relative[kMaxUploadedLights][3] = {};
 };
 
 const FitPointLights kNoPointLights{};
@@ -166,7 +166,7 @@ struct RayPointLights
 {
     const FitPointLights* points;
     const float* direction;
-    LightChord chords[kMaxLocalPointLights];
+    LightChord chords[kMaxUploadedLights];
     int chordCount;
 };
 
@@ -217,7 +217,7 @@ FitPointLights UploadedPointLights(const FogParams& fog, const FrameInputs& in, 
 {
     FitPointLights points;
     points.lights = in.localLights.pointLights;
-    points.count = std::min({light.uploadedPointLights, in.localLights.pointLightCount, kMaxLocalPointLights});
+    points.count = std::min({light.uploadedPointLights, in.localLights.pointLightCount, kMaxUploadedLights});
     points.phase = light.pointLightPhase;
     for (uint32_t i = 0; i < points.count; ++i)
     {

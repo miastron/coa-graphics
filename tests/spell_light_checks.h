@@ -411,7 +411,7 @@ void CheckSpellLightsJoinTheCapture()
     LocalLightInputs refused;
     refused.capture = LocalLightCapture::UnsupportedClient;
     const uint32_t unsupported = engine::AddSpellLights(refused, lights, camera, {false, 1.0f, 1.0f});
-    Check(added == 1 && inputs.pointLightCount == 1 && inputs.candidateCount == 1 &&
+    Check(added == 1 && inputs.pointLightCount == 1 && inputs.spellCandidateCount == 1 && inputs.candidateCount == 0 &&
               inputs.pointLights[0].source == LocalLightSource::Spell && inputs.pointLights[0].nativeId == 1 &&
               none == 0 && off.pointLightCount == 0 && unsupported == 0,
           "spell lights in view join the captured point lights; SpellLights=0 or a refused client adds none");

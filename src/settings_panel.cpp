@@ -1,5 +1,6 @@
 #include "settings_panel.h"
 
+#include "engine_lights.h"
 #include "imgui.h"
 #include "time_of_day.h"
 
@@ -91,6 +92,13 @@ bool Slider(Config& c, float Config::*member, const char* label, const char* for
 {
     const SettingRange range = FloatSettingRange(member);
     return Slider(label, c.*member, range.lo, range.hi, format, help, flags);
+}
+
+bool Slider(const char* label, int& value, int lo, int hi, const char* help)
+{
+    const bool changed = ImGui::SliderInt(label, &value, lo, hi);
+    ImGui::SetItemTooltip("%s", help);
+    return changed;
 }
 
 bool Multiplier(const char* label, float& value, const char* help)
@@ -296,6 +304,13 @@ bool DrawLight(Config& c)
     changed |= Slider(c, &Config::spellLightIntensity, "Spell light intensity", "%.2f",
                       "Brightness and reach of the spell lights. The local light intensity and the region sliders "
                       "are for the world's lamps only. A small glow shines at half the power of a large one");
+    changed |= Slider("Spell light slots", c.spellLightSlots, 0, static_cast<int>(kMaxSpellLights),
+                      "How many spell lights shine at once, on top of the world's eight lamps, which keep their "
+                      "slots whatever the value. The spells with the most light on your character win; a glow "
+                      "reaching under 1.5 yd at full spell light intensity gets no slot. 0 = no spell lights");
+    changed |= Toggle("Spell lights in the fog", c.spellLightsInFog,
+                      "Spell lights glow in the fog around them. Off: they keep their pools of light on the ground, "
+                      "walls, models and grass but drop the glow in the air, which saves most of their cost");
     changed |= Slider(c, &Config::surfaceLights, "Lights on surfaces", "%.2f",
                       "The world's lamps also light the ground, walls and models around them, without shadows, "
                       "from the same eight lights as the fog (needs Local lights). Strongest at night, where the "

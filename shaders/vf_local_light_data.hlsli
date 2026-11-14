@@ -1,3 +1,5 @@
+#include "vf_local_light_layout.h"
+
 float4 cLocalLightControl : register(c53);
 sampler2D sLocalLights : register(s8);
 
@@ -16,9 +18,14 @@ float LocalLightPhaseG()
     return cLocalLightControl.z;
 }
 
+float SurfaceLightCount()
+{
+    return cLocalLightControl.w;
+}
+
 float4 LocalLightParameter(int index)
 {
-    float texel = (index + 0.5) / 32.0;
+    float texel = (index + 0.5) / VF_LOCAL_LIGHT_TEXTURE_WIDTH;
     return tex2Dlod(sLocalLights, float4(texel, texel, texel, -texel));
 }
 

@@ -324,9 +324,9 @@ void CheckLocalLightLogLines(Harness& h)
         frame(two);
     const std::string infoLog = LogWrittenSince(logStart);
     Check(rendered && settling &&
-              CountOf(infoLog, "local lights: 2 uploaded (0 from spells), brightest linear (12.99 255 255), "
-                               "nearest 20.0 yd") == 1 &&
-              !HasLine(infoLog, "  local light 0:"),
+              CountOf(infoLog, "local lights: 2 uploaded (2 lamps, 0 spells of ") == 1 &&
+              CountOf(infoLog, " spell slots), brightest linear (12.99 255 255), nearest 20.0 yd") == 1 &&
+              !HasLine(infoLog, "  local light 0 "),
           "at LogLevel 1 a settled change of the uploaded point lights logs one line with the count, the brightest "
           "uploaded colour and the nearest distance");
 
@@ -346,8 +346,9 @@ void CheckLocalLightLogLines(Harness& h)
     const std::string raisedAgainLog = LogWrittenSince(raisedAgainStart);
     logLevel(1);
     Check(rendered && CountOf(raisedLog, "local lights: 2 uploaded") == 1 &&
-              CountOf(raisedLog, "  local light 0: ") == 1 && CountOf(raisedLog, "  local light 1: ") == 1 &&
-              !HasLine(raisedLog, "  local light 2: ") && !HasLine(raisedAgainLog, "local light"),
+              CountOf(raisedLog, "  local light 0 (lamp): ") == 1 &&
+              CountOf(raisedLog, "  local light 1 (lamp): ") == 1 &&
+              !HasLine(raisedLog, "  local light 2 ") && !HasLine(raisedAgainLog, "local light"),
           "raising LogLevel from 1 to 2 over the same uploaded point lights logs their per-light lines once");
 
     const size_t flickerStart = ReadText(FogLogBesideTheFogDll()).size();
@@ -362,16 +363,17 @@ void CheckLocalLightLogLines(Harness& h)
     for (int i = 0; i < kFramesPastLightSetSettling; ++i)
         frame(three);
     const std::string debugLog = LogWrittenSince(debugStart);
-    const size_t firstLight = debugLog.find("  local light 0: ");
+    const size_t firstLight = debugLog.find("  local light 0 (lamp): ");
     std::printf("     %s\n", firstLight == std::string::npos
                                    ? "no per-light line"
                                    : debugLog.substr(firstLight, debugLog.find('\n', firstLight) - firstLight).c_str());
     Check(rendered && CountOf(debugLog, "local lights: 3 uploaded") == 1 &&
               CountOf(debugLog, "attenuation 0 0.7 0.03, enabled 1; uploaded (") == 3 &&
-              HasLine(debugLog, "  local light 0: at (") && HasLine(debugLog, "20.0 yd; diffuse (65.9 255 255)") &&
-              HasLine(debugLog, "uploaded (12.99 255 255), reach ") && HasLine(debugLog, "  local light 2: "),
-          "at LogLevel 2 each uploaded point light logs its position, distance, captured diffuse, attenuation, "
-          "enabled flag, uploaded colour and reach");
+              HasLine(debugLog, "  local light 0 (lamp): at (") &&
+              HasLine(debugLog, "20.0 yd; diffuse (65.9 255 255)") &&
+              HasLine(debugLog, "uploaded (12.99 255 255), reach ") && HasLine(debugLog, "  local light 2 (lamp): "),
+          "at LogLevel 2 each uploaded point light logs whether it is a lamp or a spell, its position, distance, "
+          "captured diffuse, attenuation, enabled flag, uploaded colour and reach");
 
     const size_t emptyStart = ReadText(FogLogBesideTheFogDll()).size();
     for (int i = 0; i < kFramesPastLightSetSettling; ++i)

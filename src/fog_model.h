@@ -94,6 +94,7 @@ enum class MapRegion
 MapRegion RegionOfMap(int mapId);
 bool UsesFogData(const Config& cfg, int mapId);
 Config ConfigForMap(const Config& cfg, int mapId);
+uint32_t SpellLightSlotsOf(const Config& cfg);
 PointLightUpload LocalLightUpload(const Config& cfg, int mapId);
 float LocalLightGlowGain(const FogParams& fog, const LocalPointLight& light, float distance);
 float LocalLightSurfaceStrength(const Config& cfg, const LocalPointLight& light);

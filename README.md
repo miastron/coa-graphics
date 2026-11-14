@@ -30,7 +30,9 @@ after it say how each works and what is checked.
 
 **New lights**
 
-- **Spell lights** (`SpellLights`): glowing spell effects light the fog around them in their particles' colour.
+- **Spell lights** (`SpellLights`): glowing spell effects light the fog around them in their particles' colour, in
+  slots of their own after the world's eight lamps (`SpellLightSlots`, 4 by default), won by the spells with most
+  light on your character. `SpellLightsInFog=0` keeps them on the surfaces only, which saves most of their cost.
 - **Lights on surfaces** (`SurfaceLights`, `SpellSurfaceLights`): the point and spell lights also light the ground,
   walls and models around them, without shadows of their own, and fill the shadows the game's shadow maps cast on
   the ground.
@@ -87,7 +89,8 @@ after it say how each works and what is checked.
   quadratic attenuation. Light/ray intersections keep small light volumes between march samples. All point lights share
   one phase (`LocalLightPhase`), and a light brighter than 1 keeps its intensity.
 - **Spell lights**: the additive particles and mesh batches (shields, auras) of each drawn spell model become one light in
-  their colour times their texture's mean colour, sharing the eight slots (`SpellLights`, `SpellLightIntensity`). Only
+  their colour times their texture's mean colour, in up to eight slots of their own after the eight lamps
+  (`SpellLights`, `SpellLightIntensity`, `SpellLightSlots`, `SpellLightsInFog`; see Spell slots of their own). Only
   `SpellLightIntensity` scales them: `LocalLightIntensity` and the region values are the lamps' alone, so a spell keeps
   its brightness, reach and glow when the lamps are turned down, and glows with the fog gain below alone. A flying spell's light sits at its emitters, one frame's travel ahead, rather than at the centre of the trail
   behind it, and the trail neither widens nor brightens it; a small glow shines at half the power of a large one.
@@ -273,8 +276,8 @@ The eight uploaded lights are chosen by a stabiliser rather than re-ranked from 
 
 - **Candidates.** Each capture ranks the lights whose sphere meets the view frustum, at any distance, by their irradiance at
   the camera, into a pool of up to 24 candidates. Equal irradiance ranks the nearer light first. The view test comes before
-  the ranking, so a light whose sphere lies wholly outside the view takes no slot. Spell lights rank before every world
-  light in the pool, so lamps cannot crowd a spell out of it. A light behind or beside the camera
+  the ranking, so a light whose sphere lies wholly outside the view takes no slot. Spell lights have a pool and seats of
+  their own (Spell seats, below), so a lamp never competes with a spell. A light behind or beside the camera
   still competes while its sphere reaches into the view, which a sphere of up to 200 yd does from far away. A candidate is
   the nearest light already known with the same node address within 2 yd plus 40 yd for each second since the last
   capture that was not held (see Gaps and frames), so a colour or attenuation that animates between captures stays one
@@ -282,13 +285,7 @@ The eight uploaded lights are chosen by a stabiliser rather than re-ranked from 
   while an address the client reuses 10 yd away within one frame at 60 fps is a new light.
 - **Taking a slot.** A free slot goes first to a challenger that evicted its holder, otherwise to the visible candidate with
   the highest smoothed priority (0.3 s). An occupied slot changes hands only when a candidate's smoothed priority exceeds
-  1.5 times the weakest slot's, for three captures in a row. Spell lights outrank lamps here too: a free slot goes to a
-  spell first, the weakest slot is a lamp's while any lamp holds one, a lamp never challenges a spell, and a spell that
-  finds every slot taken takes the weakest lamp's slot in the capture it first appears. The slot shows the lamp until
-  the spell has any weight (the next capture), then only the spell; a spell that leaves before it ever shone hands
-  the slot back to that lamp at the weight it had, so a glow captured once does not blank a lamp. A lamp waiting as
-  heir to an evicted slot that a spell took is released and challenges again. Among themselves spells follow the
-  rules above.
+  1.5 times the weakest slot's, for three captures in a row.
 - **Fades.** A light that takes a slot fades in over 1 s along a smoothstep curve, so neither end of the fade jumps. It
   shines at once in the first capture after a reset (map change, start, a gap of more than 1 s), and when it enters the
   candidates with its centre outside the view. Its sphere then reaches in from the edge, as when the camera turns back
@@ -318,6 +315,12 @@ The eight uploaded lights are chosen by a stabiliser rather than re-ranked from 
   its table, which the client's own doodad loading bounds. The march evaluates a far light's scattering only on the steps
   where the ray crosses its sphere. `LightStay` keeps the client from disabling a light whose model is not drawn (see World
   lights). Otherwise that would also end its fog glow the moment the source leaves the frame.
+- **Spell seats.** Spell lights run through a second set of the same seats (`LightSeatSet`): `SpellLightSlots` seats
+  instead of eight, ranked by their light at the character instead of the camera, a 0.05 s fade-in and 0.15 s
+  fade-out, 2 yd plus 150 yd/s of identity radius, and one capture instead of three to win a swap; the 1.5 margin,
+  the 0.3 s smoothing, the brief misses and the view exit are the lamps'. A spell 1.5 times stronger than the weakest
+  seated one takes its seat on the next capture while the replaced light fades out beside it, so up to eight spell
+  lights are uploaded during fades and `SpellLightSlots` of them shine; a held capture holds only the lamps.
 
 Fog renders once per frame, before screen effects and the UI: after the world, including its late geometry and the native
 sun/moon glare, or, with `TransparentFog=1` (the default) above water, at the end of the liquid pass, after the glare and
@@ -384,7 +387,8 @@ from 0.073 to 0.051. Not seen in game.
 
 **Spell lights on surfaces** (Phase 3, owner's request of 2026-11-10: a purple shield lit Lumenveil's ground and grass
 as a wide purple pool at night, ours left them dark green). Lamps keep the path above unchanged (owner's decision:
-spells only). Each light slot has a fourth texel in the light texture (texel 24 + slot, after the eight lights' three):
+spells only). Each light slot has a fourth texel in the light texture (texel 48 + slot, after the sixteen lights' three;
+24 + slot before spells had slots of their own):
 `x` marks a spell, `y` carries its half-light distance. A spell's light on a surface is
 `colour · strength · (1 - d²/R²)² / (1 + d/h) · facing`, with `R` the light's sphere (19.4 yd for the logged shield,
 whose attenuation 1, 0, 0.1575 puts 1/64 at 20 yd) and `h = R/4`; at 6 yd it keeps about half of its light at 2 yd,
@@ -441,7 +445,8 @@ spell of the earlier check 0.050 s (0.250 s before). A review of that first buil
 a lamp heir whose freed slot a spell took stayed dark for the spell's whole life (it shines after 64 frames now,
 while the spell still shines), and a spell captured once blanked the weakest lamp for 63 frames without ever showing
 (0 now). Nine spells over eight lamps take all eight slots, the faintest waits, and the lamps are back at full
-strength 69 frames after the spells leave. LogLevel=2 now writes spell transitions, rate limited: the
+strength 69 frames after the spells leave. (Spells no longer take lamp slots since: see Spell slots of their own.)
+LogLevel=2 now writes spell transitions, rate limited: the
 collector's first seen and lost models with strength, extent, reach and lead every 0.25 s per model (frame = publish
 count); the reason a spell candidate is rejected when it changes; the stabiliser's added, slotted (and the lamp that
 gave up its slot), shining, absent, captured again, evicted, removed and forgotten (frame = capture count). Neither
@@ -462,6 +467,73 @@ Harness `CheckTheLoggedShieldShowsPurpleOnGrassAndPaleGround` (DXVK), the logged
 The pale ground under the light stays below 0.5 in linear light (check), and a lamp's ground beside the spell is
 unchanged (check). On the earlier check's stronger shield the dark grass lift at 1 yd is 52 35 62 steps (34 25 37
 before). Not seen in game.
+
+**Spell slots of their own** (agreed with the owner 2026-11-13 after the Goldshire log, where 80 glowing models took a
+lamp's slot 165 times in two minutes under "spells first"). Lamps keep all eight slots and the stabiliser they had
+before spells existed; spells get up to eight more after them, `SpellLightSlots` (0..8, default 4).
+
+- Layout. `shaders/vf_local_light_layout.h`, `#define` lines included by `vf_local_light_data.hlsli` and
+  `src/engine_lights.h`, fixes 8 lamps and 8 spells, 16 uploaded lights: the light texture (`A32B32G32R32F`, sampler 8)
+  grows from 32x1 to 64x1, three texels per light and then one shape texel per light from texel 48. Lamps come first in
+  the upload and spells after them, so no shader needs a split index. Every light loop is a dynamic `rep` over
+  `defi 255` with `break_ge` against the count (`build/shaders/ps_surface_lights.asm`, `ps_lit_march_high.asm`,
+  `ps_lit_composite_high.asm`), so sixteen lights add no instruction slot, register or temporary. DXVK reports 32768
+  ps_3_0 slots and no bound on executed instructions (`..\DXVK\src\d3d9\d3d9_adapter.cpp`); native limits not checked.
+  A spell in the last of the sixteen slots, behind black lights, lights the fog and the ground exactly as alone in the
+  first (check).
+- Collector. Two pools: the lamps' 24, ranked from the camera, and their top eight, exactly as before; the spells' 16,
+  ranked by the light reaching the character, `peak / max(a0 + a1 d + a2 d², 1)` at 1 yd above
+  `FrameInputs.cameraFocus` (`engine::SpellLightRank`, the lamps' priority function at another point; unclipped, so
+  the order stays strict beyond a light's reach). The focus is `World::s_currentWorldPos` `0x00CD7778` (Camera focus,
+  under the engine addresses below): the unit the camera follows, the camera position during model cameras or when
+  the two stores differ. wowdecomp agrees (`CGWorldFrame::UpdateDayNight` `0x004F8410`, `World::PrepareAreaOfInterest`
+  `0x00780860`, `WorldFrame.cpp`, `World.cpp`); no new client address. A glow whose reach at `SpellLightIntensity` 1
+  is under 1.5 yd (`kSpellLightMinReach`) gets the verdict too small, whatever the slider; the value comes from the
+  Goldshire log and is to be re-read from the next one, which prints both reaches. Taken literally, a glow just over
+  that size on the character outranks a fireball 10 yd away.
+- Stabiliser. `LocalLightStabiliser` runs two sets of the same seat machinery (`LightSeatSet`, see Spell seats above).
+  The lamp set has the lamps' values and the hold on a damaged table walk; the 22 generic lamp checks pass unedited. The
+  spell set has `SpellLightSlots` seats, fades of 0.05 s in and 0.15 s out, 150 yd/s and one capture to win a swap.
+  A spell 1.5 times stronger than the weakest seated one takes that seat on the next capture while the replaced light
+  fades out beside it in a spare spell slot (`kSpellLightsSeatOverFadingLights`; `LocalLightStabiliser(false)` makes
+  `SpellLightSlots` a hard cap, and then the newcomer waits the 0.15 s, as it does with all eight seats full). Lowering
+  `SpellLightSlots` at run time fades the weakest spells out. At LogLevel=2 each spell's seat events are logged beside
+  the lamps', and a line a minute counts the spell seatings, replacements and fade-outs.
+- Fog switch. `SpellLightsInFog=0` keeps spells out of the march and the composite: `c53.x` is now the count the fog
+  passes loop to (the lamps, plus the spells with the switch on) and `c53.w`, unused before, the count the surface pass
+  loops to. The fog's reach limit (`c53.y`), the choice of the lit march, the lighting history and the stock-fog fit
+  for see-through models count only the fog's lights; the surface pass keeps its reach over all of them.
+- Harness (DXVK; harness checks, not the game): a spell in a free seat is uploaded at its first capture with weights
+  0, 0.26, 0.74 in its first three frames at 60 fps, still 0.26 at 0.1 s after it leaves and gone 9 frames after its
+  last capture; a spell missing one capture keeps 0.97 of its strength and is back at 1 the next; nine spells over four
+  seats upload the four with most light at the character in 120 of 120 frames, without a swap. With four seats full,
+  a spell four times stronger is uploaded on the next capture and at half strength two frames later, the replaced one
+  is gone 10 frames after the newcomer appeared and does not come back, five spells are uploaded meanwhile and four
+  after; with the hard cap, or eight seats, the newcomer is uploaded in the capture the replaced one goes. In the
+  Goldshire-shaped walk (24 drifting lamps, a shield on the character, 80 specks of 0.2 to 3 yd living four captures
+  each, 5 s at 30 fps) the lamps equal the lamp-only run in 151 of 151 frames with the same admissions and evictions;
+  the shield shines every frame; the specks make 36 seatings and 20 replacements, and spell lights uploaded peak at
+  eight and average 2.72 a frame (four and 2.13 with the hard cap). A new spell twice as strong every frame for 12
+  frames swaps one for one: four spells lit or rising in every frame, because a challenge waits while all eight spell
+  lights are in use and its replacement could not be seated (check). After a lower `SpellLightSlots` with the hard
+  cap, the strongest seated spells are the ones uploaded (check). With `SpellLightsInFog=0` the fog of a lamp and the
+  owner's purple spell is the lamp's alone pixel for pixel (138821 pixels change with 1), and the ground 1 yd beyond
+  the spell is still lifted 80 steps (`spell-lights-in-fog-0.png` and `-1.png` in the harness output).
+- Cost (`vfog_harness --scene spell-light-cost`: the derived street at 1920x1080 under the logged night light, the
+  character 14.7 yd ahead, spells of peak 0.9 stacked around it or spread 15-40 yd out; Radeon 780M under DXVK, quality
+  2, the eight Elwynn lamps lit), fog pass time added:
+
+  | Spell lights | shield (8 yd), stacked | shield, spread | large (20 yd), stacked | large, spread |
+  |---|---|---|---|---|
+  | 2 | +1.13 ms | +1.42 ms | +3.38 ms | +3.48 ms |
+  | 4 | +2.03 ms | +2.05 ms | +5.58 ms | +5.66 ms |
+  | 8 | +4.18 ms | +2.75 ms | +9.73 ms | +8.69 ms |
+
+  About 0.5 ms per shield-sized light and 1.2-1.7 ms per large one, 93-97% of it in the fog passes (about 90% in the
+  march alone), 0.1-0.3 ms in the surface pass and its copy. That table was measured before the seat set and the fog
+  switch. A later run of the same scene with the switch (base fog pass 10.3 ms against 8.6 ms, so a slower GPU state;
+  compare within the run): four spell lights add 2.8-6.8 ms in the fog and 0.24-0.68 ms with `SpellLightsInFog=0`,
+  eight add 3.5-11.9 ms and 0.2-1.1 ms. A harness scene, not the game; nothing here was played.
 
 The whole pass is scaled by how visible the lights are: the brightest uploaded light colour divided by the daylight
 (linear luma of the ambient colour plus half the direct colour, at least 0.02) is the share a light adds to a surface right
@@ -2297,6 +2369,8 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `LocalLights`, `LocalLightIntensity` | 1, 1 | Scatter up to eight world point lights in view; intensity 0..8 |
 | `LocalLightPhase` | 0.6 | Henyey–Greenstein g of every point light in the fog: how strongly its glow peaks toward the viewer, −0.9..0.9 (a calibration) |
 | `SpellLights`, `SpellLightIntensity` | 1, 0.7 | Spell effects light the fog (needs `LocalLights=1`); intensity 0..8, the only scale on spell lights |
+| `SpellLightSlots` | 4 | Spell lights that shine at once, 0..8, after the eight lamps; 0 = none |
+| `SpellLightsInFog` | 1 | 0 = spell lights light surfaces only, without their glow in the fog (most of their cost) |
 | `SurfaceLights` | 1 | The world's lamps also light surfaces, 0..2 (needs `LocalLights=1`); 0 = off |
 | `SpellSurfaceLights` | 0.6 | The spell lights also light surfaces, 0..2 (needs `LocalLights=1`); 0 = off |
 | `LightsFollowObjects` | 1 | A light in view whose object the client stopped drawing fades out with it |
@@ -2456,9 +2530,10 @@ game, so by default colours still differ from Classic.
 - The sphere reaches 3 yd plus three times the glows' half-diagonal, at most 20 yd. Textures in formats other than
   DXT1/3/5 and 16- and 32-bit RGB keep the track colour.
 - Alpha-blended glows, ribbons, model particles and spell effects stored outside `Spells\` do not glow.
-- Spell lights fade in over 0.05 s and out over 0.15 s instead of a second, and take a slot before any world light
-  (see the stabiliser above), so a dim spell is never displaced by a brighter or nearer lamp. A spell light keeps its slot
-  and weight while it moves up to 2 yd plus 150 yd/s between captures (40 yd/s for a world light), so a fast missile
+- Spell lights fade in over 0.05 s and out over 0.15 s instead of a second, and have seats of their own after the
+  lamps (see Spell seats in the stabiliser above), so a spell never displaces a lamp nor a lamp a spell. A spell light
+  keeps its slot and weight while it moves up to 2 yd plus 150 yd/s between captures (40 yd/s for a world light), so a
+  fast missile
   is not taken for a new light each frame.
 - The reading, the tint and the thunks are checked by the harness on fake client memory and a harness texture, the lead
   and the extent on made-up glows. The mesh batch glows and tints, the lead and the new power are not yet seen in game.

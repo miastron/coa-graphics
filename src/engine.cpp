@@ -407,6 +407,7 @@ LocalLightCamera FrameLightCamera(const FrameInputs& in)
 {
     LocalLightCamera camera;
     std::memcpy(camera.position, in.camPos, sizeof(camera.position));
+    std::memcpy(camera.focus, in.cameraFocus, sizeof(camera.focus));
     std::memcpy(camera.cameraRelativeView, in.cameraRelativeView, sizeof(camera.cameraRelativeView));
     std::memcpy(camera.glProjection, in.glProjection, sizeof(camera.glProjection));
     return camera;
@@ -448,7 +449,8 @@ bool BuildFrameInputsUnsafe(FrameInputs& out, bool withPointLights, const PointL
     if (withPointLights)
     {
         engine::AddSpellLights(out.localLights, GlobalSpellLights(), lightCamera, upload);
-        FogLightStabiliser().Step(lightCamera, out.mapId, g_opaqueCaptures, ClockSeconds(), out.localLights);
+        FogLightStabiliser().Step(lightCamera, out.mapId, g_opaqueCaptures, ClockSeconds(), out.localLights,
+                                   upload.spellSlots);
     }
 
     out.zoneFogDistance = Read<float>(kZoneFogDistance);

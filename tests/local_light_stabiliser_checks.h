@@ -8,6 +8,7 @@ constexpr float kStabiliserFar = 1000.0f;
 constexpr int kStabiliserMap = 1;
 constexpr int kFadeFrames = static_cast<int>(kLocalLightFadeSeconds / kStabiliserFrameSeconds + 0.5);
 constexpr int kHalfSecondFrames = 30;
+constexpr int kSpellFadeOutFrames = static_cast<int>(kSpellLightFadeSeconds / kStabiliserFrameSeconds + 0.5) + 1;
 constexpr float kPassedLightReachShare = 0.75f;
 
 LocalLightCamera ForwardCamera()
@@ -46,10 +47,10 @@ LocalPointLight StabiliserLight(uintptr_t id, float x, float y, float z, float p
 }
 
 void StepFrame(LocalLightStabiliser& stabiliser, const LocalLightCamera& camera, double seconds,
-               LocalLightInputs& inputs, int mapId = kStabiliserMap)
+               LocalLightInputs& inputs, int mapId = kStabiliserMap, uint32_t spellSlots = kDefaultSpellLightSlots)
 {
     static uint32_t frame = 0;
-    stabiliser.Step(camera, mapId, ++frame, seconds, inputs);
+    stabiliser.Step(camera, mapId, ++frame, seconds, inputs, spellSlots);
 }
 
 const LocalPointLight* UploadedLight(const LocalLightInputs& inputs, uintptr_t id)
@@ -728,44 +729,6 @@ void CheckChallengerMissingEveryFourthCaptureKeepsTheSlotLit()
                "that faded to nothing is not handed back at the first missed capture");
 }
 
-double SecondsUntilSpellShines(LocalLightSource heirSource, float heirPeak)
-{
-    constexpr uintptr_t kHeirId = 9;
-    constexpr float kHalfStrength = 0.5f;
-    const LocalLightCamera camera = ForwardCamera();
-    LocalLightStabiliser stabiliser;
-    std::vector<LocalPointLight> lights = NineLightsAhead();
-    lights.pop_back();
-    LocalLightInputs inputs = CaptureOf(lights, camera);
-    StepFrame(stabiliser, camera, 0.0, inputs);
-    LocalPointLight heir = StabiliserLight(kHeirId, 0.0f, 0.0f, 10.0f, heirPeak);
-    heir.source = heirSource;
-    lights.push_back(heir);
-    for (int frame = 1; frame <= 3 * kFadeFrames; ++frame)
-    {
-        inputs = CaptureOf(lights, camera);
-        const LocalPointLight* wanted = UploadedLight(inputs, kHeirId);
-        const float fullStrength = wanted ? wanted->uploadedColor[0] : 0.0f;
-        StepFrame(stabiliser, camera, frame * kStabiliserFrameSeconds, inputs);
-        const LocalPointLight* shown = UploadedLight(inputs, kHeirId);
-        if (shown && shown->uploadedColor[0] >= kHalfStrength * fullStrength)
-            return frame * kStabiliserFrameSeconds;
-    }
-    return 3.0;
-}
-
-void CheckSpellLightDoesNotWaitOutTheLampItReplaces()
-{
-    constexpr int kSpellLimitFrames = 3;
-    constexpr float kStrongPeak = 4.0f;
-    const double spellSeconds = SecondsUntilSpellShines(LocalLightSource::Spell, kStrongPeak);
-    const double lampSeconds = SecondsUntilSpellShines(LocalLightSource::World, kStrongPeak);
-    std::printf("     half strength after %.3f s for a spell light, %.3f s for a lamp\n", spellSeconds, lampSeconds);
-    Check(spellSeconds < (kSpellLimitFrames + 0.5) * kStabiliserFrameSeconds && lampSeconds >= kLocalLightFadeSeconds,
-          "a spell light that replaces a lamp from the full slots reaches half strength within three frames at "
-          "60 fps, while a lamp that replaces a lamp still waits out the one-second fade");
-}
-
 constexpr float kOwnersSpellUploaded[3] = {0.2177f, 0.1292f, 0.429f};
 constexpr float kOwnersSpellAttenuation[3] = {1.0f, 0.0f, 0.1575f};
 constexpr float kOwnersSpellDistance = 14.7f;
@@ -782,7 +745,7 @@ constexpr double kOwnersSpellWaitSeconds = 3.0;
 constexpr double kOwnersFrameSeconds = 1.0 / 30.0;
 constexpr double kOwnersWalkSeconds = 5.0;
 constexpr uintptr_t kOwnersSpellId = 100;
-constexpr uint32_t kOwnersFirstLamps = kMaxLocalPointLights - 1;
+constexpr uint32_t kOwnersFirstLamps = kMaxLampLights - 1;
 constexpr uint32_t kOwnersLamps = kLocalLightCandidatePool;
 
 LocalPointLight OwnersSpell()
@@ -820,16 +783,49 @@ std::vector<LocalPointLight> OwnersLamps(uint32_t count, float farthest, float d
     return lamps;
 }
 
+bool SameLight(const LocalPointLight& a, const LocalPointLight& b)
+{
+    return a.nativeId == b.nativeId && a.source == b.source && a.cutoff == b.cutoff &&
+           std::memcmp(a.position, b.position, sizeof(a.position)) == 0 &&
+           std::memcmp(a.color, b.color, sizeof(a.color)) == 0 &&
+           std::memcmp(a.attenuation, b.attenuation, sizeof(a.attenuation)) == 0 &&
+           std::memcmp(a.uploadedColor, b.uploadedColor, sizeof(a.uploadedColor)) == 0;
+}
+
+bool SameLamps(const LocalLightInputs& a, const LocalLightInputs& b)
+{
+    const uint32_t lamps = engine::LampLightCount(a);
+    if (lamps != engine::LampLightCount(b))
+        return false;
+    for (uint32_t i = 0; i < lamps; ++i)
+        if (!SameLight(a.pointLights[i], b.pointLights[i]))
+            return false;
+    return true;
+}
+
+bool LampsAtFullStrength(const LocalLightInputs& inputs, const std::vector<LocalPointLight>& lamps)
+{
+    return std::all_of(lamps.begin(), lamps.end(), [&](const LocalPointLight& lamp) {
+        float weight = 0.0f;
+        return Uploads(inputs, lamp.nativeId, &weight) && weight == 1.0f;
+    });
+}
+
 void CheckWeakSpellKeepsItsSlotAmongNearerLamps()
 {
     const LocalLightCamera camera = ForwardCamera();
-    LocalLightStabiliser stabiliser;
-    std::vector<LocalPointLight> lights = OwnersLamps(kOwnersFirstLamps, kOwnersSlottedLampsFarthest, 0.0f);
+    LocalLightStabiliser withSpell;
+    LocalLightStabiliser lampsOnly;
+    std::vector<LocalPointLight> lamps = OwnersLamps(kOwnersFirstLamps, kOwnersSlottedLampsFarthest, 0.0f);
+    std::vector<LocalPointLight> lights = lamps;
     lights.push_back(OwnersSpell());
     LocalLightInputs inputs = CaptureInView(lights, camera);
-    StepFrame(stabiliser, camera, 0.0, inputs);
+    LocalLightInputs reference = CaptureInView(lamps, camera);
+    StepFrame(withSpell, camera, 0.0, inputs);
+    StepFrame(lampsOnly, camera, 0.0, reference);
     float weight = 0.0f;
-    const bool slottedAtStart = Uploads(inputs, kOwnersSpellId, &weight) && weight == 1.0f;
+    const bool slottedAtStart =
+        Uploads(inputs, kOwnersSpellId, &weight) && weight == 1.0f && SameLamps(inputs, reference);
     const int frames = static_cast<int>(kOwnersWalkSeconds / kOwnersFrameSeconds + 0.5);
     int framesKept = 0;
     int framesPooled = 0;
@@ -837,32 +833,39 @@ void CheckWeakSpellKeepsItsSlotAmongNearerLamps()
     for (int frame = 1; frame <= frames; ++frame)
     {
         const double seconds = frame * kOwnersFrameSeconds;
-        lights = OwnersLamps(kOwnersLamps, kOwnersLampsFarthest,
-                             kOwnersLampsDriftYardsPerSecond * static_cast<float>(seconds));
+        lamps = OwnersLamps(kOwnersLamps, kOwnersLampsFarthest,
+                            kOwnersLampsDriftYardsPerSecond * static_cast<float>(seconds));
+        lights = lamps;
         lights.push_back(OwnersSpell());
         inputs = CaptureInView(lights, camera);
-        for (uint32_t i = 0; i < inputs.candidateCount; ++i)
-            framesPooled += inputs.candidates[i].nativeId == kOwnersSpellId ? 1 : 0;
-        StepFrame(stabiliser, camera, seconds, inputs);
-        if (Uploads(inputs, kOwnersSpellId, &weight) && weight == 1.0f && inputs.pointLightCount == 8)
+        reference = CaptureInView(lamps, camera);
+        for (uint32_t i = 0; i < inputs.spellCandidateCount; ++i)
+            framesPooled += inputs.spellCandidates[i].nativeId == kOwnersSpellId ? 1 : 0;
+        StepFrame(withSpell, camera, seconds, inputs);
+        StepFrame(lampsOnly, camera, seconds, reference);
+        if (Uploads(inputs, kOwnersSpellId, &weight) && weight == 1.0f &&
+            inputs.pointLightCount == reference.pointLightCount + 1 && reference.pointLightCount == kMaxLampLights &&
+            SameLamps(inputs, reference))
             ++framesKept;
         else if (!firstLostFrame)
             firstLostFrame = frame;
     }
-    std::printf("     owner's spell among %u lamps drifting closer: kept full strength %d of %d frames (first lost at "
-                "frame %d), in the candidate pool %d frames\n",
+    std::printf("     owner's spell among %u lamps drifting closer: kept full strength beside the lamp-only lamps %d "
+                "of %d frames (first lost at frame %d), in the spell candidate pool %d frames\n",
                 kOwnersLamps, framesKept, frames, firstLostFrame, framesPooled);
     Check(slottedAtStart && framesKept == frames && framesPooled == frames,
           "the owner's faint spell light 14.7 yd away keeps its slot at full strength every frame for 5 s at 30 fps "
-          "while 24 brighter lamps drift closer, and never falls out of the candidate pool");
+          "while 24 brighter lamps drift closer, never falls out of the spell candidate pool, and the eight lamps "
+          "uploaded beside it are the lamps of the run without it, light for light and weight for weight");
 }
 
-double SecondsUntilOwnersSpellShines(double frameSeconds)
+double SecondsUntilOwnersSpellShines(double frameSeconds, bool& lampsSteady)
 {
     constexpr float kHalfStrength = 0.5f;
     const LocalLightCamera camera = ForwardCamera();
     LocalLightStabiliser stabiliser;
-    std::vector<LocalPointLight> lights = OwnersLamps(kMaxLocalPointLights, kOwnersSlottedLampsFarthest, 0.0f);
+    const std::vector<LocalPointLight> lamps = OwnersLamps(kMaxLampLights, kOwnersSlottedLampsFarthest, 0.0f);
+    std::vector<LocalPointLight> lights = lamps;
     LocalLightInputs inputs = CaptureInView(lights, camera);
     StepFrame(stabiliser, camera, 0.0, inputs);
     for (int frame = 1; frame <= kOwnersSettlingFrames; ++frame)
@@ -873,10 +876,12 @@ double SecondsUntilOwnersSpellShines(double frameSeconds)
     lights.push_back(OwnersSpell());
     const int firstFrame = kOwnersSettlingFrames + 1;
     const int lastFrame = firstFrame + static_cast<int>(kOwnersSpellWaitSeconds / frameSeconds);
+    lampsSteady = true;
     for (int frame = firstFrame; frame <= lastFrame; ++frame)
     {
         inputs = CaptureInView(lights, camera);
         StepFrame(stabiliser, camera, frame * frameSeconds, inputs);
+        lampsSteady = lampsSteady && inputs.pointLightCount == kMaxLampLights + 1 && LampsAtFullStrength(inputs, lamps);
         const LocalPointLight* shown = UploadedLight(inputs, kOwnersSpellId);
         if (shown && shown->uploadedColor[2] >= kHalfStrength * kOwnersSpellUploaded[2])
             return (frame - firstFrame) * frameSeconds;
@@ -887,97 +892,32 @@ double SecondsUntilOwnersSpellShines(double frameSeconds)
 void CheckWeakSpellShinesQuicklyFromFullSlots()
 {
     constexpr double kSpellHalfStrengthLimitSeconds = 0.1;
-    const double at30 = SecondsUntilOwnersSpellShines(1.0 / 30.0);
-    const double at60 = SecondsUntilOwnersSpellShines(1.0 / 60.0);
+    bool steadyAt30 = false;
+    bool steadyAt60 = false;
+    const double at30 = SecondsUntilOwnersSpellShines(1.0 / 30.0, steadyAt30);
+    const double at60 = SecondsUntilOwnersSpellShines(1.0 / 60.0, steadyAt60);
     std::printf("     owner's spell over eight nearer lamps: half strength %.3f s after its first capture at 30 fps, "
                 "%.3f s at 60 fps\n",
                 at30, at60);
-    Check(at30 <= kSpellHalfStrengthLimitSeconds && at60 <= kSpellHalfStrengthLimitSeconds,
-          "the owner's faint spell light appearing while eight brighter lamps hold every slot reaches half its "
-          "strength within 100 ms of its first capture at 30 and at 60 fps");
+    Check(at30 <= kSpellHalfStrengthLimitSeconds && at60 <= kSpellHalfStrengthLimitSeconds && steadyAt30 &&
+              steadyAt60,
+          "the owner's faint spell light appearing while eight brighter lamps hold every lamp slot reaches half its "
+          "strength within 100 ms of its first capture at 30 and at 60 fps, uploaded as a ninth light while all "
+          "eight lamps stay at full strength every frame");
 }
 
-constexpr uintptr_t kHeirLampId = 9;
-constexpr float kHeirLampPeak = 4.0f;
-constexpr uintptr_t kWeakestLampId = 8;
-constexpr int kSpellLifeFrames = 240;
-
-LocalPointLight SpellAhead(uintptr_t id, float depth, float peak)
+LocalPointLight SpellAhead(uintptr_t id, float x, float depth, float peak)
 {
-    LocalPointLight spell = StabiliserLight(id, 0.0f, 0.0f, depth, peak);
+    LocalPointLight spell = StabiliserLight(id, x, 0.0f, depth, peak);
     spell.source = LocalLightSource::Spell;
     return spell;
 }
 
-int FrameTheHeirIsUploaded(int spellFrom, int runFrames)
-{
-    const LocalLightCamera camera = ForwardCamera();
-    LocalLightStabiliser stabiliser;
-    std::vector<LocalPointLight> lamps = NineLightsAhead();
-    lamps.pop_back();
-    LocalLightInputs inputs = CaptureOf(lamps, camera);
-    StepFrame(stabiliser, camera, 0.0, inputs);
-    lamps.push_back(StabiliserLight(kHeirLampId, 0.0f, 0.0f, 10.0f, kHeirLampPeak));
-    for (int frame = 1; frame <= runFrames; ++frame)
-    {
-        std::vector<LocalPointLight> lights = lamps;
-        if (spellFrom > 0 && frame >= spellFrom && frame < spellFrom + kSpellLifeFrames)
-            lights.push_back(SpellAhead(kOwnersSpellId, kOwnersSpellDistance, 1.0f));
-        inputs = CaptureOf(lights, camera);
-        StepFrame(stabiliser, camera, frame * kStabiliserFrameSeconds, inputs);
-        float weight = 0.0f;
-        if (Uploads(inputs, kHeirLampId, &weight) && weight > 0.0f)
-            return frame;
-    }
-    return 0;
-}
-
-void CheckLampHeirIsNotLockedOutByASpell()
-{
-    const int slotFreed = FrameTheHeirIsUploaded(0, 3 * kFadeFrames) - 1;
-    const int heirShines = FrameTheHeirIsUploaded(slotFreed, slotFreed + kSpellLifeFrames);
-    const int limit = slotFreed + 3 * kFadeFrames;
-    std::printf("     the heir's slot frees at frame %d; with a spell taking it there the heir shines at frame %d\n",
-                slotFreed, heirShines);
-    Check(slotFreed > 0 && heirShines > 0 && heirShines <= limit,
-          "a lamp waiting for a slot it evicted, whose slot a new spell light takes the moment it frees, challenges "
-          "again and shines within three fade times while the spell still shines, instead of waiting out the spell");
-}
-
-void CheckOneCaptureSpellDoesNotBlankALamp()
-{
-    const LocalLightCamera camera = ForwardCamera();
-    LocalLightStabiliser stabiliser;
-    std::vector<LocalPointLight> lamps = NineLightsAhead();
-    lamps.pop_back();
-    LocalLightInputs inputs = CaptureOf(lamps, camera);
-    StepFrame(stabiliser, camera, 0.0, inputs);
-    int lampDimmed = 0;
-    float spellPeak = 0.0f;
-    for (int frame = 1; frame <= 2 * kFadeFrames; ++frame)
-    {
-        std::vector<LocalPointLight> lights = lamps;
-        if (frame == kHalfSecondFrames)
-            lights.push_back(SpellAhead(kOwnersSpellId, kOwnersSpellDistance, 1.0f));
-        inputs = CaptureOf(lights, camera);
-        StepFrame(stabiliser, camera, frame * kStabiliserFrameSeconds, inputs);
-        float weight = 0.0f;
-        if (!Uploads(inputs, kWeakestLampId, &weight) || weight < 1.0f)
-            ++lampDimmed;
-        if (Uploads(inputs, kOwnersSpellId, &weight))
-            spellPeak = std::max(spellPeak, weight);
-    }
-    std::printf("     a spell captured once: its peak weight %.2f, the lamp whose slot it took dimmed for %d frames\n",
-                spellPeak, lampDimmed);
-    Check(lampDimmed == 0,
-          "a spell light captured only once, which never reaches any weight, leaves the lamp whose slot it took "
-          "shining at full strength every frame");
-}
-
-void CheckNineSpellsTakeEverySlotAndLampsReturn()
+void CheckSpellsNeverDisplaceALamp()
 {
     constexpr uintptr_t kFirstSpellId = 100;
-    constexpr uint32_t kSpells = kMaxLocalPointLights + 1;
+    constexpr uint32_t kSpells = 2 * kMaxSpellLights;
+    constexpr float kStrongSpellPeak = 4.0f;
     const LocalLightCamera camera = ForwardCamera();
     LocalLightStabiliser stabiliser;
     std::vector<LocalPointLight> lamps = NineLightsAhead();
@@ -986,51 +926,125 @@ void CheckNineSpellsTakeEverySlotAndLampsReturn()
     StepFrame(stabiliser, camera, 0.0, inputs);
     std::vector<LocalPointLight> withSpells = lamps;
     for (uint32_t i = 0; i < kSpells; ++i)
-        withSpells.push_back(SpellAhead(kFirstSpellId + i, 12.0f + static_cast<float>(i), 1.0f));
-    bool spellsHold = true;
+        withSpells.push_back(SpellAhead(kFirstSpellId + i, 0.0f, 5.0f + static_cast<float>(i), kStrongSpellPeak));
+    bool lampsStay = true;
+    bool spellsCapped = true;
+    bool spellsGone = true;
     int frame = 1;
-    for (; frame <= kHalfSecondFrames; ++frame)
+    for (; frame <= 2 * kFadeFrames; ++frame)
     {
         inputs = CaptureOf(withSpells, camera);
         StepFrame(stabiliser, camera, frame * kStabiliserFrameSeconds, inputs);
-        uint32_t spells = 0;
-        for (uint32_t i = 0; i < kSpells; ++i)
-            spells += Uploads(inputs, kFirstSpellId + i) ? 1 : 0;
-        float weight = 0.0f;
-        const bool lampShows = std::any_of(lamps.begin(), lamps.end(), [&](const LocalPointLight& lamp) {
-            return Uploads(inputs, lamp.nativeId, &weight) && weight > 0.0f;
-        });
-        const bool spellsShine = spells == kMaxLocalPointLights && !lampShows;
-        spellsHold = spellsHold && !Uploads(inputs, kFirstSpellId + kSpells - 1) && (frame == 1 || spellsShine);
+        lampsStay = lampsStay && LampsAtFullStrength(inputs, lamps) && engine::LampLightCount(inputs) == kMaxLampLights;
+        spellsCapped = spellsCapped && inputs.spellLightCount == kDefaultSpellLightSlots &&
+                       inputs.pointLightCount == kMaxLampLights + kDefaultSpellLightSlots;
     }
-    const int spellsGone = frame;
-    bool lampsBack = false;
-    for (; frame <= spellsGone + 3 * kFadeFrames && !lampsBack; ++frame)
+    const int spellsGoneFrame = frame + kSpellFadeOutFrames;
+    for (const int last = frame + kHalfSecondFrames; frame <= last; ++frame)
     {
         inputs = CaptureOf(lamps, camera);
         StepFrame(stabiliser, camera, frame * kStabiliserFrameSeconds, inputs);
-        lampsBack = inputs.pointLightCount == kMaxLocalPointLights;
-        for (const LocalPointLight& lamp : lamps)
-        {
-            float weight = 0.0f;
-            lampsBack = lampsBack && Uploads(inputs, lamp.nativeId, &weight) && weight == 1.0f;
-        }
+        lampsStay = lampsStay && LampsAtFullStrength(inputs, lamps) && engine::LampLightCount(inputs) == kMaxLampLights;
+        spellsGone = spellsGone && inputs.spellLightCount <= kDefaultSpellLightSlots &&
+                     (frame < spellsGoneFrame || inputs.pointLightCount == kMaxLampLights);
     }
-    std::printf("     nine spells over eight lamps: lamps back at full strength %d frames after the spells left\n",
-                lampsBack ? frame - 1 - spellsGone : -1);
-    Check(spellsHold && lampsBack,
-          "nine spell lights over eight lamps take all eight slots, the ninth and faintest waits and every lamp goes "
-          "dark, and once the spells leave all eight lamps are back at full strength");
+    Check(lampsStay && spellsCapped && spellsGone && stabiliser.Activity().evictions == 0,
+          "sixteen spell lights, each four times brighter and nearer than any lamp, leave the eight lamps at full "
+          "strength in every frame, take only the four default spell slots after them, and go without a trace "
+          "0.15 s and a frame after they leave");
+}
+
+constexpr uint32_t kGoldshireSpecks = 80;
+constexpr uintptr_t kFirstSpeckId = 1000;
+constexpr int kSpeckLifeCaptures = 4;
+constexpr int kSpeckSpacingCaptures = 1;
+constexpr float kSmallestSpeckReach = 0.2f;
+constexpr float kLargestSpeckReach = 3.0f;
+constexpr float kSpeckRingYards = 3.0f;
+
+LocalPointLight Speck(uint32_t index, const float character[3])
+{
+    const float share = static_cast<float>(index % 15) / 14.0f;
+    const float reach = kSmallestSpeckReach + (kLargestSpeckReach - kSmallestSpeckReach) * share;
+    const float angle = static_cast<float>(index) * 2.39996f;
+    LocalPointLight speck = SpellAhead(kFirstSpeckId + index, character[0] + kSpeckRingYards * std::cos(angle),
+                                       character[2] + kSpeckRingYards * std::sin(angle), 1.0f);
+    speck.position[1] = character[1];
+    speck.attenuation[2] = (1.0f / kLocalPointLightContributionCutoff - 1.0f) / (reach * reach);
+    return speck;
+}
+
+bool SpeckAlive(uint32_t index, int frame)
+{
+    const int born = static_cast<int>(index) * kSpeckSpacingCaptures;
+    return frame >= born && frame < born + kSpeckLifeCaptures;
+}
+
+void CheckGoldshireSpecksLeaveTheLampsAlone()
+{
+    LocalLightCamera camera = ForwardCamera();
+    camera.focus[2] = kOwnersSpellDistance - kCharacterLightHeight;
+    float character[3];
+    engine::CharacterLightPoint(camera.focus, character);
+    LocalLightStabiliser withSpells;
+    LocalLightStabiliser capped(false);
+    LocalLightStabiliser lampsOnly;
+    const int frames = static_cast<int>(kOwnersWalkSeconds / kOwnersFrameSeconds + 0.5);
+    int sameFrames = 0;
+    int shieldFrames = 0;
+    uint32_t mostSpells = 0;
+    uint32_t mostCappedSpells = 0;
+    uint32_t uploadedSpells = 0;
+    uint32_t uploadedCappedSpells = 0;
+    uint32_t smallest = 0;
+    for (int frame = 0; frame <= frames; ++frame)
+    {
+        const double seconds = frame * kOwnersFrameSeconds;
+        const std::vector<LocalPointLight> lamps = OwnersLamps(
+            kOwnersLamps, kOwnersLampsFarthest, kOwnersLampsDriftYardsPerSecond * static_cast<float>(seconds));
+        std::vector<LocalPointLight> lights = lamps;
+        lights.push_back(OwnersSpell());
+        for (uint32_t i = 0; i < kGoldshireSpecks; ++i)
+            if (SpeckAlive(i, frame))
+                lights.push_back(Speck(i, character));
+        LocalLightInputs inputs = CaptureInView(lights, camera);
+        LocalLightInputs cappedInputs = inputs;
+        LocalLightInputs reference = CaptureInView(lamps, camera);
+        smallest = std::max(smallest, inputs.skippedSmallSpells);
+        StepFrame(withSpells, camera, seconds, inputs);
+        StepFrame(capped, camera, seconds, cappedInputs);
+        StepFrame(lampsOnly, camera, seconds, reference);
+        sameFrames += SameLamps(inputs, reference) && SameLamps(cappedInputs, reference) ? 1 : 0;
+        shieldFrames += Uploads(inputs, kOwnersSpellId) && Uploads(cappedInputs, kOwnersSpellId) ? 1 : 0;
+        mostSpells = std::max(mostSpells, inputs.spellLightCount);
+        mostCappedSpells = std::max(mostCappedSpells, cappedInputs.spellLightCount);
+        uploadedSpells += inputs.spellLightCount;
+        uploadedCappedSpells += cappedInputs.spellLightCount;
+    }
+    std::printf("     Goldshire-shaped walk: lamps equal to the lamp-only run in %d of %d frames, shield uploaded in "
+                "%d, spells uploaded at most %u and %.2f on average (%u and %.2f with a hard cap), %u spell "
+                "seatings and %u replacements, up to %u specks too small in one capture\n",
+                sameFrames, frames + 1, shieldFrames, mostSpells, static_cast<double>(uploadedSpells) / (frames + 1),
+                mostCappedSpells, static_cast<double>(uploadedCappedSpells) / (frames + 1),
+                withSpells.SpellActivity().admissions, withSpells.SpellActivity().evictions, smallest);
+    Check(sameFrames == frames + 1 && shieldFrames == frames + 1 && mostSpells <= kMaxSpellLights &&
+              mostCappedSpells <= kDefaultSpellLightSlots && smallest > 0 &&
+              withSpells.Activity().evictions == lampsOnly.Activity().evictions &&
+              withSpells.Activity().admissions == lampsOnly.Activity().admissions &&
+              capped.Activity().evictions == lampsOnly.Activity().evictions &&
+              capped.Activity().admissions == lampsOnly.Activity().admissions,
+          "24 drifting lamps with a shield on the character and 80 short-lived specks of 0.2 to 3 yd around it "
+          "upload exactly the lamps of the run without any spell in every frame, with the same admissions and "
+          "evictions, while the shield on the character keeps a spell slot; at most the eight spell lights are "
+          "uploaded while replaced specks fade, and at most the four default ones with a hard cap");
 }
 
 void CheckLocalLightStabiliser()
 {
-    CheckLampHeirIsNotLockedOutByASpell();
-    CheckOneCaptureSpellDoesNotBlankALamp();
-    CheckNineSpellsTakeEverySlotAndLampsReturn();
+    CheckSpellsNeverDisplaceALamp();
+    CheckGoldshireSpecksLeaveTheLampsAlone();
     CheckWeakSpellKeepsItsSlotAmongNearerLamps();
     CheckWeakSpellShinesQuicklyFromFullSlots();
-    CheckSpellLightDoesNotWaitOutTheLampItReplaces();
     CheckBoundaryChurnIsAbsorbed();
     CheckRemovedLightFadesOut();
     CheckLightsFadeInOnceTheSceneRuns();
