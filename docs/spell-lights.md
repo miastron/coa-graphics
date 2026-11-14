@@ -40,8 +40,8 @@ under the light stays below 0.5 in linear light (the brightest surface the pass 
 pixel the one before the change (the harness's lamp images compared across both builds), and a lamp's ground beyond a
 spell's reach is the same with the spell beside it (check). Not seen in game.
 
-**Spell lights keep their slot** (owner's report of 2026-11-12 after playing the build above: a purple shield on their own
-character "keeps turning off and on as I move around", the lit ground and grass around it going dark and back; it
+**Spell lights keep their slot** (owner's report of 2026-11-12 after playing the build above: a purple shield on their
+own character "keeps turning off and on as I move around", the lit ground and grass around it going dark and back; it
 still came on late after the cast; its purple on the ground was very slight). Cause, read from the code and reproduced
 by the harness: a light's priority is its light at the camera, so the shield 14.7 yd away (uploaded 0.2177 0.1292
 0.429, attenuation 1, 0, 0.1575, reach 13 yd) ranked like an Elwynn lamp (1.5 0.4026 0.04349, attenuation 0, 0.7,
@@ -49,11 +49,11 @@ by the harness: a light's priority is its light at the camera, so the shield 14.
 drifting closer beat 1.5 times its priority for three captures and evicted it, and with 24 lamps in view it fell out
 of the candidate pool altogether, then came back when the lamps moved on. A new shield had to beat 1.5 times the
 weakest lamp for three captures, which a faint one never did, then waited out the lamp's fade. Change: spells rank
-before world lights in the candidate pool and in the stabiliser (see the stabiliser above); lamps among themselves
-rank and swap exactly as before, and every earlier stabiliser check passes unchanged. Not changed: a spell's priority
-among spells, the 0.05 s fade-in and 0.15 s fade-out, the 1/64 cutoff (a spell is rejected only below a peak of 1/64,
-not at the 0.22 the review suggested), and the lead's shrinking of a running spell's reach. Harness (DXVK), with the
-logged numbers at 30 fps: the shield among 24 lamps drifting closer at 3 yd/s for 5 s kept its slot at full strength
+before world lights in the candidate pool and in the stabiliser (see the [stabiliser](lights.md)); lamps among
+themselves rank and swap exactly as before, and every earlier stabiliser check passes unchanged. Not changed: a spell's
+priority among spells, the 0.05 s fade-in and 0.15 s fade-out, the 1/64 cutoff (a spell is rejected only below a peak of
+1/64, not at the 0.22 the review suggested), and the lead's shrinking of a running spell's reach. Harness (DXVK), with
+the logged numbers at 30 fps: the shield among 24 lamps drifting closer at 3 yd/s for 5 s kept its slot at full strength
 150 of 150 frames and stayed in the pool every frame (32 frames and 123 before); a shield appearing over eight nearer
 lamps reached half strength 0.033 s after its first capture at 30 and at 60 fps (never within 3 s before); the strong
 spell of the earlier check 0.050 s (0.250 s before). A review of that first build found two faults, now checked:
@@ -106,14 +106,15 @@ before spells existed; spells get up to eight more after them, `SpellLightSlots`
   is under 1.5 yd (`kSpellLightMinReach`) gets the verdict too small, whatever the slider; the value comes from the
   Goldshire log and is to be re-read from the next one, which prints both reaches. Taken literally, a glow just over
   that size on the character outranks a fireball 10 yd away.
-- Stabiliser. `LocalLightStabiliser` runs two sets of the same seat machinery (`LightSeatSet`, see Spell seats above).
-  The lamp set has the lamps' values and the hold on a damaged table walk; the 22 generic lamp checks pass unedited. The
-  spell set has `SpellLightSlots` seats, fades of 0.05 s in and 0.15 s out, 150 yd/s and one capture to win a swap.
-  A spell 1.5 times stronger than the weakest seated one takes that seat on the next capture while the replaced light
-  fades out beside it in a spare spell slot (`kSpellLightsSeatOverFadingLights`; `LocalLightStabiliser(false)` makes
-  `SpellLightSlots` a hard cap, and then the newcomer waits the 0.15 s, as it does with all eight seats full). Lowering
-  `SpellLightSlots` at run time fades the weakest spells out. At LogLevel=2 each spell's seat events are logged beside
-  the lamps', and a line a minute counts the spell seatings, replacements and fade-outs.
+- Stabiliser. `LocalLightStabiliser` runs two sets of the same seat machinery (`LightSeatSet`, see
+  [Spell seats](lights.md)). The lamp set has the lamps' values and the hold on a damaged table walk; the 22 generic
+  lamp checks pass unedited. The spell set has `SpellLightSlots` seats, fades of 0.05 s in and 0.15 s out, 150 yd/s and
+  one capture to win a swap. A spell 1.5 times stronger than the weakest seated one takes that seat on the next capture
+  while the replaced light fades out beside it in a spare spell slot (`kSpellLightsSeatOverFadingLights`;
+  `LocalLightStabiliser(false)` makes `SpellLightSlots` a hard cap, and then the newcomer waits the 0.15 s, as it does
+  with all eight seats full). Lowering `SpellLightSlots` at run time fades the weakest spells out. At LogLevel=2 each
+  spell's seat events are logged beside the lamps', and a line a minute counts the spell seatings, replacements and
+  fade-outs.
 - Fog switch. `SpellLightsInFog=0` keeps spells out of the march and the composite: `c53.x` is now the count the fog
   passes loop to (the lamps, plus the spells with the switch on) and `c53.w`, unused before, the count the surface pass
   loops to. The fog's reach limit (`c53.y`), the choice of the lit march, the lighting history and the stock-fog fit

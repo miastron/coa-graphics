@@ -8,19 +8,19 @@
   traverses map chunks and tests their shadow frusta (`0x7BC490`, `0x7BCC00`, `0x7BC890`, `0x7BCF20`), so visibility
   includes geometry outside the camera image, within the client's loaded and culled shadow scene.
   `0x8750B0` constructs four view-space-to-shadow transforms, packs three float4 rows each at `0xD43348` (the first
-  store is `D9 1D 48 33 D4 00` at `0x87526B`), and uploads all twelve rows at `0x87450A`. It inverts the current Gx view (`0x7BAE25`), builds the light view, and applies a Y
-  flip and a depth scale of 1/4000 (`0x875197`, `0x7BC105`), which the client keeps in `CShadowCache::s_shadowScale`
-  `[0xD431C8]` (`D9 05 C8 31 D4 00` at `0x8751A3`) and the hook checks before it reads the maps. Both final XY axes map to UV with `0.5*x + 0.5`; Z is
-  normalized linear light-view depth. The constant receiver biases are 0.4 yd for the character and first environment
-  map, 0.8 yd for the second and 1.6 yd for the third (`0x7BAF4E`–`0x7BAFBE`), with no surface-normal dependence.
-  The native direction comes from `[[0xCE04A8] + 0x7C]`, has its Z multiplied by five and capped at -1.2, and is
-  normalized before storage at `0xD43180` (`0x7BB570`–`0x7BB628`). It points from the light into the world; volumetric
-  direct scattering reverses it. This direction follows the client's surface-shadow lighting, not the visible
-  celestial sprite: `DayNight::SetDirection` `0x7EEA90` takes it from fixed tables, pointing along azimuth 225° with
-  a polar angle of 127° at midnight and noon and 110° at 06:00 and 18:00. After the Z scale and cap the maps are
-  therefore always cast from 52–56° above the horizon, from azimuth 45° where the sun and moon also stand
-  (`0x7EECC0`), whatever the sun's or moon's elevation. The optional sprite-centred god rays remain a separate effect.
-  Texture handles are `[0xD43250 + 4*hardwareComparison]` and
+  store is `D9 1D 48 33 D4 00` at `0x87526B`), and uploads all twelve rows at `0x87450A`. It inverts the current Gx view
+  (`0x7BAE25`), builds the light view, and applies a Y flip and a depth scale of 1/4000 (`0x875197`, `0x7BC105`), which
+  the client keeps in `CShadowCache::s_shadowScale` `[0xD431C8]` (`D9 05 C8 31 D4 00` at `0x8751A3`) and the hook checks
+  before it reads the maps. Both final XY axes map to UV with `0.5*x + 0.5`; Z is normalized linear light-view depth.
+  The constant receiver biases are 0.4 yd for the character and first environment map, 0.8 yd for the second and 1.6 yd
+  for the third (`0x7BAF4E`–`0x7BAFBE`), with no surface-normal dependence. The native direction comes from
+  `[[0xCE04A8] + 0x7C]`, has its Z multiplied by five and capped at -1.2, and is normalized before storage at `0xD43180`
+  (`0x7BB570`–`0x7BB628`). It points from the light into the world; volumetric direct scattering reverses it. This
+  direction follows the client's surface-shadow lighting, not the visible celestial sprite: `DayNight::SetDirection`
+  `0x7EEA90` takes it from fixed tables, pointing along azimuth 225° with a polar angle of 127° at midnight and noon and
+  110° at 06:00 and 18:00. After the Z scale and cap the maps are therefore always cast from 52–56° above the horizon,
+  from azimuth 45° where the sun and moon also stand (`0x7EECC0`), whatever the sun's or moon's elevation. The optional
+  sprite-centred god rays remain a separate effect. Texture handles are `[0xD43250 + 4*hardwareComparison]` and
   `[0xD43290 + 0x3C*cascade + 4*[0xD432C8 + 0x3C*cascade]]`, with hardware comparison selected by `[0xD43014]`.
   A texture resource holds its Gx texture at `+0x44`, or its cache at `+0x5C` holds the Gx texture at `+0x18`
   (`0x4B6CB0`–`0x4B6D80`); Gx `+0x38` is the D3D texture passed to `SetTexture` (`0x6A492E`, `0x6A88D6`). Native
@@ -57,7 +57,8 @@
   and column. The heights point into the tile's file buffer and need not be 4-byte aligned (in Dun Morogh, chunk
   674/531 on 2026-11-02 had them at `0x36ECCD2E`), so only their range is checked; an alignment test once left
   whole tiles out of the terrain shadows and the snow. The shadow map render `0x7BBC50` draws WMO groups and M2
-  batches only; the terrain queries `0x7BCF20` and `0x7BCC00` walk the chunks for the doodads on them, so the client's shadow maps hold no terrain.
+  batches only; the terrain queries `0x7BCF20` and `0x7BCC00` walk the chunks for the doodads on them, so the client's
+  shadow maps hold no terrain.
 
 - World lights. `0x4F90EC` loads the world M2 scene `[0xCD754C]` and passes it to the opaque M2 pass. The
   point-light registration `0x834C70` allocates a 64-by-64 pointer table at scene `+0x24`, hashes the light's
@@ -98,29 +99,29 @@
   `+0x1C` (`0x97EABA`); otherwise the vertex build `0x97E580` grows the bounds over the rendered particles, transforms
   them back to world space and stores the rendered count. The M2 renderer calls it from two sites. The single draw
   `0x8214E0` keeps the scene renderer in ESI and its current element `[esi+0x50]` holds the emitter at `+0x18`
-  (`0x8214E7`, `8B F1 8B 46 50 57 8B 78 18`); the call is at `0x821633` (`E8 28 D4 15 00`, ECX = EDI), guarded from `0x821623` (`8B 56 60 8B 82 74 01 00 00 6A 01 6A
-  00 50 8B CF`, its arguments and ECX). The batched
+  (`0x8214E7`, `8B F1 8B 46 50 57 8B 78 18`); the call is at `0x821633` (`E8 28 D4 15 00`, ECX = EDI), guarded from
+  `0x821623` (`8B 56 60 8B 82 74 01 00 00 6A 01 6A 00 50 8B CF`, its arguments and ECX). The batched
   draw `0x821100` reuses its third argument slot `[ebp+0x10]` as the cursor into the element index list and indexes
   the element array `[ebp+0xC]` by 0x44 (`0x821411`, `8B 55 10 8B 02 8B 55 0C 8B C8 C1 E1 04 03 C8`) for the emitter
-  at `+0x18` (`0x821420`, `8B 74 8A 18`); the call is at `0x82143F` (`E8 1C D6 15 00`, ECX = ESI), guarded from `0x82143C` (`51 8B CE`). An element's model
-  is at `+4` (`0x821169`, `8B 4F 04`), a model's scene at `+0x28` (`0x824141`, `8B 56 28`) and its shared data at
-  `+0x2C`, whose file name starts at `+0x3C` (`0x8245BE`, `8B 46 2C 53 57 83 C0 3C`). The emitter's blend is at
-  `+0xD0` and its material flags at `+0xD4` (`0x8214F0`–`0x8214F9`); the model loader `0x832EA0` maps the file's
-  blend 4 (add) to 3 and 3 (no-alpha add) to 10. The colour track pointer is at `+0xD8` with the value count at
-  `+8` and the values, RGB floats 0..255, at `[+0xC]` (`0x9795DA`); flag `0x10` at `+0x134` replaces them with the
-  three colours at `+0xF4` (`0x979642`, `0x979652`). The alpha track, fixed16 values in the same layout, is at
-  `+0xDC`, scaled by `+0x130` (`0x979F01`, `0x979F0F`, `0x9794F7`). `0x82143F` and `0x821633` are the only calls to
-  `0x97EA60` in the image (a byte search). The hook replaces both calls with thunks that call the original, then read
-  the emitter after its bounds were built, and installs only when every recorded byte above matches. Particles draw
-  after the fog's light capture, so a frame's spell lights reach the fog on the next frame.
-  The emitter's transform `m_xform` is at `+0x184` (`CParticleEmitter2::UpdateXform` `0x97AC20` assigns it at
-  `0x97AC7E`, `8D 8E 84 01 00 00`), so its translation, the emitter's origin, is at `+0x1B4`. `CParticleEmitter2::Update`
-  `0x97EB10` copies that origin to `+0x1D0` before it takes the new transform (`0x97EB57`,
-  `8B 86 B4 01 00 00 89 86 D0 01 00 00`), so the two differ by the emitter's travel over its last update. The model
-  passes its bone matrix times the scene's inverse view as the transform (`M2Model.cpp:5797-5804` in wowdecomp), a
-  world-space matrix; with a frame of reference and without flag `0x200` the transform is relative to that frame
-  (`0x97AC51`), which the reading rejects by requiring the origin within 5 yd of the world bounds. A travel of more
-  than 10 yd (the first update, a teleport) counts as none.
+  at `+0x18` (`0x821420`, `8B 74 8A 18`); the call is at `0x82143F` (`E8 1C D6 15 00`, ECX = ESI), guarded from
+  `0x82143C` (`51 8B CE`). An element's model is at `+4` (`0x821169`, `8B 4F 04`), a model's scene at `+0x28`
+  (`0x824141`, `8B 56 28`) and its shared data at `+0x2C`, whose file name starts at `+0x3C` (`0x8245BE`,
+  `8B 46 2C 53 57 83 C0 3C`). The emitter's blend is at `+0xD0` and its material flags at `+0xD4`
+  (`0x8214F0`–`0x8214F9`); the model loader `0x832EA0` maps the file's blend 4 (add) to 3 and 3 (no-alpha add) to 10.
+  The colour track pointer is at `+0xD8` with the value count at `+8` and the values, RGB floats 0..255, at `[+0xC]`
+  (`0x9795DA`); flag `0x10` at `+0x134` replaces them with the three colours at `+0xF4` (`0x979642`, `0x979652`). The
+  alpha track, fixed16 values in the same layout, is at `+0xDC`, scaled by `+0x130` (`0x979F01`, `0x979F0F`,
+  `0x9794F7`). `0x82143F` and `0x821633` are the only calls to `0x97EA60` in the image (a byte search). The hook
+  replaces both calls with thunks that call the original, then read the emitter after its bounds were built, and
+  installs only when every recorded byte above matches. Particles draw after the fog's light capture, so a frame's spell
+  lights reach the fog on the next frame. The emitter's transform `m_xform` is at `+0x184`
+  (`CParticleEmitter2::UpdateXform` `0x97AC20` assigns it at `0x97AC7E`, `8D 8E 84 01 00 00`), so its translation, the
+  emitter's origin, is at `+0x1B4`. `CParticleEmitter2::Update` `0x97EB10` copies that origin to `+0x1D0` before it
+  takes the new transform (`0x97EB57`, `8B 86 B4 01 00 00 89 86 D0 01 00 00`), so the two differ by the emitter's travel
+  over its last update. The model passes its bone matrix times the scene's inverse view as the transform
+  (`M2Model.cpp:5797-5804` in wowdecomp), a world-space matrix; with a frame of reference and without flag `0x200` the
+  transform is relative to that frame (`0x97AC51`), which the reading rejects by requiring the origin within 5 yd of the
+  world bounds. A travel of more than 10 yd (the first update, a teleport) counts as none.
 - Spell meshes and textures. The M2 draw `0x823130` dispatches on the element type through a jump table
   (`0x823A6C`–`0x823A81`); type 0 calls `CM2SceneRender::DrawBatch` `0x8203B0` at `0x823A83` (`E8 28 C9 FF FF`,
   ECX = ESI = the scene renderer), its only call in the image, and the batch draw returns with a bare `ret`

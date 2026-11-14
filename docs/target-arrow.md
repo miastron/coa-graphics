@@ -6,8 +6,8 @@ turned to the target's facing (`TargetArrow`).
 
 - **How the circle is drawn** (wowdecomp `Unit_C.cpp`, `Object_C.cpp`, `shadow.cpp`, `ProjectTex.cpp`).
   `CGWorldFrame::ClearTrackedObjects` (`0x004F6F90`) calls the locked target's `RenderTargetSelection` through vtable
-  slot `+0x6C` (`mov eax, [edx+6Ch]; call eax` at `0x004F6FC9`); `CGObject_C::PreAnimate` (`0x00743EC0`) only tracks a target that is
-  not the active player and only while `ObjectSelectionCircle` is set. `CGUnit_C::RenderTargetSelection`
+  slot `+0x6C` (`mov eax, [edx+6Ch]; call eax` at `0x004F6FC9`); `CGObject_C::PreAnimate` (`0x00743EC0`) only tracks a
+  target that is not the active player and only while `ObjectSelectionCircle` is set. `CGUnit_C::RenderTargetSelection`
   (`0x00725980`) keeps `this` in `esi` from `0x00725990` (`56 8B F1`), builds the box as the model position ± the
   selection radius (`+0xB0C`), the colour from `GetSelectionHighlightColor` and the camera-facing rotation from
   `CGObject_C::BuildSelectionRotMatrix` (`0x00744150`), sets the circle's states with
@@ -38,9 +38,10 @@ turned to the target's facing (`TargetArrow`).
 - **The arrow texture.** The ring and colour are the client's; only the stage 0 texture changes. While the second
   `Render2d` runs, the device wrapper holds stage 0 on a 512 × 512 A8R8G8B8 managed texture with a full mip chain
   (white, alpha = coverage × 0.9 × a brightness that falls from 1 at the back edge to 0.45 at the tip, so the arrow
-  glows where it meets the ring; coverage is smoothstepped across 5 texels at every edge, every level's edge texels clear) and clamps its addressing; a
-  `SetTexture` or address-mode change the client makes on stage 0 meanwhile is kept and put back afterwards. Only
-  standard `SetTexture` and `SetSamplerState` calls are involved, so no driver difference applies (DXVK not checked).
+  glows where it meets the ring; coverage is smoothstepped across 5 texels at every edge, every level's edge texels
+  clear) and clamps its addressing; a `SetTexture` or address-mode change the client makes on stage 0 meanwhile is kept
+  and put back afterwards. Only standard `SetTexture` and `SetSamplerState` calls are involved, so no driver difference
+  applies (DXVK not checked).
 
 The harness checks, through a C++ copy of the client's texture matrices, that the arrow lies outside the circle in the
 facing for seven facings and nowhere behind, beside or inside it; that every texture level has a clear border; the

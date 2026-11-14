@@ -48,8 +48,8 @@ after it say how each works and what is checked.
 
 - **Anisotropic filtering** (`AnisotropicFiltering`, 8x by default): the game's Texture Filtering option never reaches
   the ground, buildings and grass, so their mipmapped textures are filtered anisotropically here.
-- **Antialiasing, sharpening and bloom** (`Antialiasing`, `Sharpening`, `Bloom`): SMAA, a contrast-adaptive sharpen and a
-  bloom halo, all off by default.
+- **Antialiasing, sharpening and bloom** (`Antialiasing`, `Sharpening`, `Bloom`): SMAA, a contrast-adaptive sharpen and
+  a bloom halo, all off by default.
 
 **Interface**
 

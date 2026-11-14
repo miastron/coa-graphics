@@ -93,29 +93,29 @@ Grasswind extension are not needed and must not be loaded at the same time.
   and runs only when the batch's vertex buffer has no data or is not valid (the two bytes at `+0x1C` and `+0x1D`
   of the buffer, tested at `0x007B33E6` to `0x007B33F0`); `CDetailDoodadInstBatch::Draw` (`0x007B3390`) calls it, and
   `DrawBatches` (`0x007B36B0`) calls `Draw` for the four batches of a chunk. Each has one caller: `8B CE E8 57 E7 FF FF
-  8B 0F` at `0x007B33F2` (the call is `0x007B33F4`) and `8B CE E8 C4 FC FF FF` at `0x007B36C5` (the call is `0x007B36C7`). The batch keeps its instances at `+0x1C` with their
-  count at `+0x18` (`8B 7B 1C` ... `8B 43 18` at `0x007B1B7D`), `0x2C` bytes each (`83 C7 2C` at `0x007B257E`), the
-  doodad id at `+0x04` and the colour at `+0x28`, which the build copies into every vertex (`0x007B1CE0` to
-  `0x007B1D38`). The client's build also waits for each model to load (`test byte [model + 0x10], 1`, else
-  `0x00823ED0`), so a model is readable once the fill returns. The fill call is retargeted to a thunk that writes each
-  instance's entry index into its colour before the original runs (the low three bits into green, the high two into
-  red and blue, so a red and blue swap for the GPU format changes nothing; a slot with more than 31 kinds sends the
-  extra ones to entry 31) and gives the colours back after. The shader reads the index back with float arithmetic on
-  the 8-bit channels (the harness checks every index against that arithmetic for several other colour bits, swapped
-  or not); a white vertex decodes to entry 31, the fallback. The fallback is the old rule, root at row 1 and tip at
-  row 0, with the full wind and push, and every entry a slot does not use holds it, so the shader never reads zeros.
-  The thunk also records which doodads each slot holds. The draw call is retargeted to a thunk that uploads the
-  slot's table (32 registers from c120) before the original runs, and the fill thunk uploads it again right after a
-  fill, which happens inside the draw. `GrassModelBend=0` (read live, with c19 holding the choice) makes the shader
-  use entry 31 whatever the colours say, stops the tagging and uploads fallback tables.
+  8B 0F` at `0x007B33F2` (the call is `0x007B33F4`) and `8B CE E8 C4 FC FF FF` at `0x007B36C5` (the call is
+  `0x007B36C7`). The batch keeps its instances at `+0x1C` with their count at `+0x18` (`8B 7B 1C` ... `8B 43 18` at
+  `0x007B1B7D`), `0x2C` bytes each (`83 C7 2C` at `0x007B257E`), the doodad id at `+0x04` and the colour at `+0x28`,
+  which the build copies into every vertex (`0x007B1CE0` to `0x007B1D38`). The client's build also waits for each model
+  to load (`test byte [model + 0x10], 1`, else `0x00823ED0`), so a model is readable once the fill returns. The fill
+  call is retargeted to a thunk that writes each instance's entry index into its colour before the original runs (the
+  low three bits into green, the high two into red and blue, so a red and blue swap for the GPU format changes nothing;
+  a slot with more than 31 kinds sends the extra ones to entry 31) and gives the colours back after. The shader reads
+  the index back with float arithmetic on the 8-bit channels (the harness checks every index against that arithmetic for
+  several other colour bits, swapped or not); a white vertex decodes to entry 31, the fallback. The fallback is the old
+  rule, root at row 1 and tip at row 0, with the full wind and push, and every entry a slot does not use holds it, so
+  the shader never reads zeros. The thunk also records which doodads each slot holds. The draw call is retargeted to a
+  thunk that uploads the slot's table (32 registers from c120) before the original runs, and the fill thunk uploads it
+  again right after a fill, which happens inside the draw. `GrassModelBend=0` (read live, with c19 holding the choice)
+  makes the shader use entry 31 whatever the colours say, stops the tagging and uploads fallback tables.
 - **Root and tip.** The table for a doodad id comes from its model: the doodad list at `0x00D1C4FC` (entry pointers by
   id, count at `0x00D1C4F8`) gives an entry whose `+0x04` is the model, `+0x2C` of the model its shared data, whose
   `+0x150` is the `M2Data` (vertex count at `+0x3C`, vertex pointer at `+0x40`, 48-byte vertices with the height at `+8`
   and the texture row at `+0x24`) and whose `+0x170` is the skin (vertex lookup count at `+0x04`, a pointer to 16-bit
   indices at `+0x08`; guards at `0x007B1D04`, `0x007B1D29`, `0x007B2330`, `0x007B233D` and `0x007B2391`). The 12340
-  client keeps absolute pointers in these arrays where the decomp keeps offsets (the exe's own loop reads them that way). The
-  root row is the mean texture row of the vertices in the lowest 12 percent of the model's height, the tip row that of
-  the highest 12 percent; a model under 0.15 yd high is flat (pebbles, shells) and gets no wind and no push; one
+  client keeps absolute pointers in these arrays where the decomp keeps offsets (the exe's own loop reads them that
+  way). The root row is the mean texture row of the vertices in the lowest 12 percent of the model's height, the tip row
+  that of the highest 12 percent; a model under 0.15 yd high is flat (pebbles, shells) and gets no wind and no push; one
   whose two rows agree is left on the fallback. A model is read once, when its first slot is filled, and at most 8192
   vertices; the reads are guarded and an unreadable model keeps the fallback and is retried at the next fill.
 - **Overrides.** `GroundEffectDoodadWind.cdbc` beside the DLL (the module's table, 37 rows shipped, tuned by its author
@@ -124,16 +124,16 @@ Grasswind extension are not needed and must not be loaded at the same time.
   your own, -1 for the model's). A doodad whose model could not be read is usable when its override gives both
   rows. Without the file every doodad bends by its model alone. The module's settings-window editor for these rows is
   not ported.
-- **Putting the constants back.** The client keeps its own copy of the vertex shader constants, `CGxDevice::s_shadowConstants`
-  (decomp `CGxDevice.cpp:84`; the vertex array is at `0x00C5EFE8`, 16 bytes a register, as the flush at `0x006A9FE0` reads
-  it with `shl ecx, 4; add eax, 0xC5EFE8`, guarded by `C1 E0 04 05 E8 EF C5 00 50 51 8B 8F 78 01 00 00` at
-  `0x006AA003`), and `IShaderConstantsFlush` sends the device only the registers whose values it changed since its
-  last flush. The wind grid, the units and the table overwrite c40 to c151 on the device behind its back, and models
-  drawn afterwards write bone matrices there (`CM2SceneRender.cpp:430` locks the array at register 31), so a model
-  whose bones happen to equal the client's last copy would be skipped by the flush and drawn with grass data. The call
-  to `CWorldScene::RenderOccluders` (`0x00797280`, cdecl, no arguments, one caller at `0x00798781`) that ends
-  `RenderDetailDoodads` is retargeted to a thunk that, when the pass uploaded anything, copies the client's own c40 to
-  c151 back to the device before it runs the original.
+- **Putting the constants back.** The client keeps its own copy of the vertex shader constants,
+  `CGxDevice::s_shadowConstants` (decomp `CGxDevice.cpp:84`; the vertex array is at `0x00C5EFE8`, 16 bytes a register,
+  as the flush at `0x006A9FE0` reads it with `shl ecx, 4; add eax, 0xC5EFE8`, guarded by
+  `C1 E0 04 05 E8 EF C5 00 50 51 8B 8F 78 01 00 00` at `0x006AA003`), and `IShaderConstantsFlush` sends the device only
+  the registers whose values it changed since its last flush. The wind grid, the units and the table overwrite c40 to
+  c151 on the device behind its back, and models drawn afterwards write bone matrices there (`CM2SceneRender.cpp:430`
+  locks the array at register 31), so a model whose bones happen to equal the client's last copy would be skipped by the
+  flush and drawn with grass data. The call to `CWorldScene::RenderOccluders` (`0x00797280`, cdecl, no arguments, one
+  caller at `0x00798781`) that ends `RenderDetailDoodads` is retargeted to a thunk that, when the pass uploaded
+  anything, copies the client's own c40 to c151 back to the device before it runs the original.
 - **The wind.** The wind comes from `WindProfile.cdbc` beside the DLL, a plain WDBC table (the format of the Living
   Azeroth module; fifteen sample rows ship in `data/`): `ID`, `ScopeType` (0 global, 1 map, 2 area), `ScopeID`, then
   `GroundMin`, `GroundMax`, `AloftMin`, `AloftMax`, `AloftHeight`, `WeatherInfluence`, `GustStrength`, `GustFrequency`,
@@ -187,9 +187,10 @@ Grasswind extension are not needed and must not be loaded at the same time.
   (`0x007984A0`, decomp `World.cpp:3560`) builds as the identity translated by the chunk's top left corner minus the
   camera: the translation is the matrix's floats 12 and 13 (decomp `C44Matrix.h`, `d0` at `+0x30` and `d1` at `+0x34`).
   The plants of a chunk lie at local coordinates from the corner back to minus 33.33 yd, 8 cells of
-  `SMOLTILE_SIZE` 4.1666665 (the same function: `position.x = -py`, then `position.x -= cellY`), so the chunk is the square from that
-  corner back by 33.33 yd, and its distance is the horizontal distance from the camera to the nearest edge of that
-  square. A chunk is drawn once for the plants and once for each copy `j` (1 to `ceil(GrassDensity - 1)`, at most
+  `SMOLTILE_SIZE` 4.1666665 (the same function: `position.x = -py`, then `position.x -= cellY`), so the chunk is the
+  square from that corner back by 33.33 yd, and its distance is the horizontal distance from the camera to the nearest
+  edge of that square. A chunk is drawn once for the plants and once for each copy `j` (1 to `ceil(GrassDensity - 1)`,
+  at most
   3) whose outer distance `R - (R / 2) (j - 1) / (GrassDensity - 1)` (`R` being `GrassDensityRadius`) lies beyond the
   chunk's distance, so the chunks beyond the radius cost nothing. Which plants show the copy is decided in the
   shader, see Fading in. The draw thunk (call `0x007B36C7`) runs the client's
@@ -203,13 +204,13 @@ Grasswind extension are not needed and must not be loaded at the same time.
   light in the client's constant block (c14 to c22 hold three lights, `0xE0` and 48 bytes each in the structure at
   `0x00D1C518`), which the client zeroes and only the point light variants of the shader (index 1, which the client
   never draws) read; the disassembly of the stock blobs shows the three variants of index 0 reading c0 to c13 and, with
-  shadows, c23 to c34 (the harness checks that none reads c20). The client's own copy of the constants holds zero in c20, so the thunk writes the offset straight to the
-  device for each copy, writes zeros back after the last one, and writes zeros again at the next chunk's setup and at
-  the end of the pass if one was left. The rewritten shader runs first in the motion block: the vertex normal is the
-  ground triangle's normal in the same chunk coordinates as the position (`FillVertices`, decomp `DetailDoodad.cpp`,
-  `vertex->m_normal = add.m_normal`), so the plant moves by (dx, dy) and by `-(nx dx + ny dy) / nz` in z, which
-  keeps it on its triangle's plane, through the same world matrix columns as the position. The wind, the parting and
-  the shadow coordinates then use the moved position.
+  shadows, c23 to c34 (the harness checks that none reads c20). The client's own copy of the constants holds zero in
+  c20, so the thunk writes the offset straight to the device for each copy, writes zeros back after the last one, and
+  writes zeros again at the next chunk's setup and at the end of the pass if one was left. The rewritten shader runs
+  first in the motion block: the vertex normal is the ground triangle's normal in the same chunk coordinates as the
+  position (`FillVertices`, decomp `DetailDoodad.cpp`, `vertex->m_normal = add.m_normal`), so the plant moves by (dx,
+  dy) and by `-(nx dx + ny dy) / nz` in z, which keeps it on its triangle's plane, through the same world matrix columns
+  as the position. The wind, the parting and the shadow coordinates then use the moved position.
   The shader has nothing per plant but the vertex colour, the normal and the position, so the fill thunk (which
   already writes the entry index into the colour) also writes six bits taken from the plant into the low six bits
   of the alpha byte of its colour: a hash of the plant's position (the instance record's floats at `+0x08` and
@@ -238,34 +239,35 @@ Grasswind extension are not needed and must not be loaded at the same time.
   nothing is collapsed to a point. Without a copy window (c20 width under 0.001, which is every draw of the client's
   own) nothing sinks. Limits: a
   copy is not kept inside its terrain triangle, so with a large
-  `GrassDensitySpread` grass reaches over a path or a cliff edge and its height is only right to the first order on bumpy
-  ground; each copy costs one more draw per batch and the same vertices again on the GPU. The copies need the doodad
-  hooks (the draw call) and the shader rewrite (`GrassWind`, `GrassParting` or `GrassDensity` above 1 at start). The
-  status line in the log counts the chunks that got copies.
+  `GrassDensitySpread` grass reaches over a path or a cliff edge and its height is only right to the first order on
+  bumpy ground; each copy costs one more draw per batch and the same vertices again on the GPU. The copies need the
+  doodad hooks (the draw call) and the shader rewrite (`GrassWind`, `GrassParting` or `GrassDensity` above 1 at start).
+  The status line in the log counts the chunks that got copies.
 - **Settings.** `WindStrength` and the `GrassWind*` and `GrassParting*` keys in `CoAGraphics.ini` and the Grass section
   of the settings window. The shader rewrite is made when the game creates its shaders, so it needs `GrassWind=1`,
-  `GrassParting=1` or `GrassDensity` above 1 at start; with it in place the keys apply within a second and 0 stops the motion. The keys of the
-  two-wave model that Grasswind had (`GrassWindDirection`, `Speed`, `Wavelength`, the cross swell, `Lean`, `Variance`,
-  `DistanceFade`, and the cone keys of the parting) are gone, and an INI that still names them is read without them.
+  `GrassParting=1` or `GrassDensity` above 1 at start; with it in place the keys apply within a second and 0 stops the
+  motion. The keys of the two-wave model that Grasswind had (`GrassWindDirection`, `Speed`, `Wavelength`, the cross
+  swell, `Lean`, `Variance`, `DistanceFade`, and the cone keys of the parting) are gone, and an INI that still names
+  them is read without them.
 - **Checks.** The harness reads the client's twelve grass shaders from `tests/shaders` (extracted from `patch.MPQ`), and
-  checks their end tokens, that the stock shaders read nothing from c35 up, the rewrite of the three vs_3_0 shaders, that
-  the light variants, other shaders, a missing compiler and a disabled rewrite pass through, the frame constants, the
-  wind grid against the wind model, its easing and its cell table, the unit packing, both thunks (the original runs
+  checks their end tokens, that the stock shaders read nothing from c35 up, the rewrite of the three vs_3_0 shaders,
+  that the light variants, other shaders, a missing compiler and a disabled rewrite pass through, the frame constants,
+  the wind grid against the wind model, its easing and its cell table, the unit packing, both thunks (the original runs
   with its arguments, the upload is 80 registers from c40 for index 0 only), the guards, the shipped defaults and, on
   the device, that the wrapper hands the driver a longer shader. The wind model has its own checks (the WDBC reader,
   the shipped table, the resolution order, the weather and lock, the gusts, the area chain), as has the unit selection
   and the walk over a synthetic object list. The per-doodad bend has its own checks: the tags and their float decode,
   the slot entries, the root and tip bands, the entries with and without overrides, the shipped override table, tagging
-  and untagging a synthetic slot, reading a synthetic model (and refusing broken ones), the guards, the three thunks and,
-  on the device, points drawn with tagged colours that move by the weights, scales and fallback the table says. The
+  and untagging a synthetic slot, reading a synthetic model (and refusing broken ones), the guards, the three thunks
+  and, on the device, points drawn with tagged colours that move by the weights, scales and fallback the table says. The
   density copies have their own checks: the chunk distance, the copies by distance, the offsets, the three settings,
   the draw thunk (a chunk near the camera is drawn once and once per copy with each offset in c20 at its draw and c20
   zero after, a far chunk, a multiplier of 1 and the point light variant once, no copies inherited from the chunk
   before), the copy bands and counts, the share of plants that still show a copy (it falls with distance, is all
   near the camera and none past the outer distance, is half in the middle of the band, and is the share the
   multiplier says for the last copy), the plant bits (their spread, their stability, tagging and untagging a
-  synthetic slot with them) and, on the device, a point moved by a copy offset on level ground, on a slope and on a ridge for six alphas, and the
-  alpha the pixel shader receives (exactly 1 or 0 for all 64 bit patterns), and a point at six distances for five
-  patterns sunk by the amount the C++ mirror of the shader gives. That does
+  synthetic slot with them) and, on the device, a point moved by a copy offset on level ground, on a slope and on a
+  ridge for six alphas, and the alpha the pixel shader receives (exactly 1 or 0 for all 64 bit patterns), and a point at
+  six distances for five patterns sunk by the amount the C++ mirror of the shader gives. That does
   not establish in-game behaviour: the area and weather reads, the unit walk, the doodad hooks and the density copies
   have not been seen in the game yet.

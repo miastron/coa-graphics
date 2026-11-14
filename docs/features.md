@@ -9,22 +9,25 @@
   to the horizon, its rays crossed the whole fog range and showed a white wall.
 - **Sun scatter colour of the derived layers and the distance fog**: the zone's fog colour at the direct light's
   brightness, with a quarter of the direct light's own colour mixed in. A frame logged in Elwynn at noon (fog
-  `FF4C788E`, direct light `FFFE8E40`, day 0.4921, map 0 without Classic data) scattered the raw direct colour, 1.61 0.45
-  0.08 after the gamma decode, and turned the far fog salmon under a blue sky.
+  `FF4C788E`, direct light `FFFE8E40`, day 0.4921, map 0 without Classic data) scattered the raw direct colour, 1.61
+  0.45 0.08 after the gamma decode, and turned the far fog salmon under a blue sky.
 - **Forward scattering** (glow brighter toward the light) around the visible sun or moon sprite, using the
   Henyey–Greenstein phase function.
 - **Light shafts**: terrain, buildings, trees and characters block the sun or moon in the fog, so the halo shines only
   where light reaches (`LightShafts`). Terrain blocks it from the client's loaded heights, in view or not. The client's
-  world shadow maps include casters outside the view (`WorldShadows`); a trace through the image's depth covers the rest.
+  world shadow maps include casters outside the view (`WorldShadows`); a trace through the image's depth covers the
+  rest.
 - **Local lights**: up to eight native point lights in view scatter into the fog with the client's constant, linear and
   quadratic attenuation. Light/ray intersections keep small light volumes between march samples. All point lights share
   one phase (`LocalLightPhase`), and a light brighter than 1 keeps its intensity.
-- **Spell lights**: the additive particles and mesh batches (shields, auras) of each drawn spell model become one light in
-  their colour times their texture's mean colour, in up to eight slots of their own after the eight lamps
-  (`SpellLights`, `SpellLightIntensity`, `SpellLightSlots`, `SpellLightsInFog`; see Spell slots of their own). Only
-  `SpellLightIntensity` scales them: `LocalLightIntensity` and the region values are the lamps' alone, so a spell keeps
-  its brightness, reach and glow when the lamps are turned down, and glows with the fog gain below alone. A flying spell's light sits at its emitters, one frame's travel ahead, rather than at the centre of the trail
-  behind it, and the trail neither widens nor brightens it; a small glow shines at half the power of a large one.
+- **Spell lights**: the additive particles and mesh batches (shields, auras) of each drawn spell model become one light
+  in their colour times their texture's mean colour, in up to eight slots of their own after the eight lamps
+  (`SpellLights`, `SpellLightIntensity`, `SpellLightSlots`, `SpellLightsInFog`; see
+  [Spell slots of their own](spell-lights.md)). Only `SpellLightIntensity` scales them: `LocalLightIntensity` and the
+  region values are the lamps' alone, so a spell keeps its brightness, reach and glow when the lamps are turned down,
+  and glows with the fog gain below alone. A flying spell's light sits at its emitters, one frame's travel ahead, rather
+  than at the centre of the trail behind it, and the trail neither widens nor brightens it; a small glow shines at half
+  the power of a large one.
 - **Lights on surfaces** (`SurfaceLights` for lamps, `SpellSurfaceLights` for spells): the eight lights also light the
   opaque world around them, before the fog composite, from the depth buffer and without shadows of their own. Ground
   the client's shadow maps shade (`WorldShadows`) takes the light of its unshaded albedo, so a light fills the shadow.
@@ -42,9 +45,9 @@
   stay put.
   `SpellSurfaceLights` no longer rides on `SpellLightIntensity`: the light carries the share of its colour the intensity
   did not add. The exponents and limits are named constants in `fog_model.h`, tuned on the transfer sheet
-  (`--scene transfer`, DXVK, not the game): at Elwynn noon the lamp on the ground reads a contrast of 0.011 (0.073 before
-  step 2, 0.447 in the first build) and in the air 0.004 (0.099 in the first build); at Elwynn midnight 0.9 and 1.7.
-  Outland's night sky is bright (illuminant 0.15 at Hellfire midnight), so its lamps on the ground read 0.064 at
+  (`--scene transfer`, DXVK, not the game): at Elwynn noon the lamp on the ground reads a contrast of 0.011 (0.073
+  before step 2, 0.447 in the first build) and in the air 0.004 (0.099 in the first build); at Elwynn midnight 0.9 and
+  1.7. Outland's night sky is bright (illuminant 0.15 at Hellfire midnight), so its lamps on the ground read 0.064 at
   midnight against 0.355 before step 2; Hellfire stays at no glow in the air: no fog within 40 yd. The region lamp
   values (`AzerothLocalLights`, `OutlandLocalLights`,
   `NorthrendLocalLights`) now set the glow's reach only; the gain no longer multiplies by them, nor divides by the
@@ -61,24 +64,26 @@
 - **Modern water** on lakes, rivers, the sea and indoor pools: waves from a GPU FFT (fast Fourier transform) using
   Forever's wave tiles, refraction, depth absorption and in-scattering, foam on crests, along shores and in shallows,
   small waves washing in and out at the waterline, a sun or moon glint, and reflections of the scene with the sky as a
-  fallback. The zone's own water colours can tint it (`WaterZoneColors`). Magma, slime, custom non-water liquids and water
-  seen from below keep the client's look. Players, creatures, pets and mounts that wade or swim drag a V-shaped wake and
-  stir the water as they start and stop (`WaterRipples`), in place of the client's flat splash and wake sprites
+  fallback. The zone's own water colours can tint it (`WaterZoneColors`). Magma, slime, custom non-water liquids and
+  water seen from below keep the client's look. Players, creatures, pets and mounts that wade or swim drag a V-shaped
+  wake and stir the water as they start and stop (`WaterRipples`), in place of the client's flat splash and wake sprites
   (`WaterClientSplashes`).
 - **Snow cover** (`Snow`): ground the zone paints with snow is raised by a layer of snow, so characters sink in and
   grass is buried, with ragged edges spreading past the painted ground.
 - **Multisampling**: the game's Multisampling option is kept where the DLL can copy the multisampled depth
   (`Multisampling`); fog and water edges are resolved per sample.
 - **Anisotropic filtering** (`AnisotropicFiltering`): the device wrapper turns the game's linear minification of every
-  mipmapped texture into anisotropic filtering, so the ground, buildings and grass stay sharp at grazing angles. Textures
-  with one level (render targets, shadow maps) and point-filtered samplers keep the game's filter. A higher level the game
-  asks for is kept, and the level is capped at the device's `MaxAnisotropy`. The DLL's own passes are not affected.
-- **SMAA antialiasing** (`Antialiasing`), **sharpening** (`Sharpening`) and **bloom** (`Bloom`), all off by default, applied
-  to the world viewport after colour grading, so names drawn in the world are included, and before the later name and
-  icon pass and the interface.
-- **See-through effects in the fog** (`TransparentFog=1`, on by default): the fog is drawn before particles, spell effects
-  and other see-through models, which take a linear fog fitted to it by their own distance, as in the stock client,
-  instead of the fog of the scene behind them; lamp glows fade with distance (see Transparent fog).
-- **Opt-in** (all off by default): Forever's per-light glow amount (`ForeverGlow`) and colour curve (`ColorGrading`) where
-  Classic lights cover the camera, and an energy-normalised phase for the Classic layers' sun and moon scattering
+  mipmapped texture into anisotropic filtering, so the ground, buildings and grass stay sharp at grazing angles.
+  Textures with one level (render targets, shadow maps) and point-filtered samplers keep the game's filter. A higher
+  level the game asks for is kept, and the level is capped at the device's `MaxAnisotropy`. The DLL's own passes are not
+  affected.
+- **SMAA antialiasing** (`Antialiasing`), **sharpening** (`Sharpening`) and **bloom** (`Bloom`), all off by default,
+  applied to the world viewport after colour grading, so names drawn in the world are included, and before the later
+  name and icon pass and the interface.
+- **See-through effects in the fog** (`TransparentFog=1`, on by default): the fog is drawn before particles, spell
+  effects and other see-through models, which take a linear fog fitted to it by their own distance, as in the stock
+  client, instead of the fog of the scene behind them; lamp glows fade with distance (see
+  [Transparent fog](fog-rendering.md)).
+- **Opt-in** (all off by default): Forever's per-light glow amount (`ForeverGlow`) and colour curve (`ColorGrading`)
+  where Classic lights cover the camera, and an energy-normalised phase for the Classic layers' sun and moon scattering
   (`ClassicPhase`).

@@ -1,7 +1,8 @@
 # Settings
 
 `CoAGraphics.ini` is re-read within a second while the game runs (except `Enable`, `EngineHooks` and `LightStay`). Its
-comments describe every key. In the game, `Ctrl+F7` opens the same settings in a window (see In-game settings).
+comments describe every key. In the game, `Ctrl+F7` opens the same settings in a window (see
+[In-game settings](../README.md#in-game-settings)).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -17,7 +18,7 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `NoiseWindSpeed` | 0.5 | Drift of the variation along world +X, in yd/s |
 | `ClassicNoise` | 0 | The modern client's authored noise on the Classic layers that carry it (mostly storms); 0 = off |
 | `StockFog` | 1 | 1 replaces the stock fog with the distance fog; 0 keeps it |
-| `TransparentFog` | 1 | 1 fogs see-through effects at their own distance; 0 at the scene behind them (see Transparent fog) |
+| `TransparentFog` | 1 | 1 fogs see-through effects at their own distance; 0 at the scene behind them (see [Transparent fog](fog-rendering.md)) |
 | `DataMode` | 1 | 1 Classic layers where available; 0 derived layers everywhere |
 | `AzerothDensity`, `OutlandDensity`, `NorthrendDensity` | 1, 0.15, 0.15 | Density per region, on top of `Density` |
 | `OutlandClassicFog`, `NorthrendClassicFog` | 1, 1 | 1 the converted client lights there, 0 derived layers |
@@ -57,7 +58,7 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `Multisampling` | 1 | Keep the game's Multisampling when its depth can be copied; 0 = multisampling off (see below) |
 | `DebugView` | 0 | 1 radiance, 2 transmittance, 3 linear depth, 4 upsample path (blue matching taps, green between taps, red marched again) |
 | `SunMarker` | 0 | Red dot where the light direction projects |
-| `LogLevel` | 1 | 0 errors, 1 info (frame summary with the fog's GPU time, depth probe; see Log), 2 debug |
+| `LogLevel` | 1 | 0 errors, 1 info (frame summary with the fog's GPU time, depth probe; see [Log](log.md)), 2 debug |
 | `Water` | 0 | Modern water; 0 = the client's own water |
 | `WaterQuality` | 2 | 1 128² waves, sky reflections only; 2 256², scene reflections; 3 256², finer reflections |
 | `WaterWaveRate` | 20 | Wave updates per second, 0..120; 0 = every frame. Between updates the surface maps are rebuilt every frame from a blend of the previous and the latest displacement, so the waves show one update late and keep moving. On the basin benchmark an update costs about 2.6 ms and a blended frame about 0.5 ms over flat water, so 30 at 60 frames per second saves about 1.0 ms on average |
@@ -88,5 +89,5 @@ Turning `FarClipMax` on from 0 needs a restart. Other changes, including turning
 change, map load or zone change, where raising it shows a loading screen.
 
 Turning `Multisampling` on from 0 also needs a restart: the game builds its Video options' Multisampling list once per
-start (see Engine inputs), and with 0 that list holds only 1x. Turning it off applies the next time the game resets or
-recreates its display, for example after changing Multisampling or the resolution.
+start (see [Engine inputs](engine-hooks.md)), and with 0 that list holds only 1x. Turning it off applies the next time
+the game resets or recreates its display, for example after changing Multisampling or the resolution.

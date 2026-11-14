@@ -8,9 +8,9 @@ Engine notes behind the code:
   calls the liquid surface pass `0x77F020` (no arguments, outside liquid only). `0x4F9281` (`E8 8A 7D 3C 00`)
   calls FFX end `0x8C1010` (no arguments); the thunk renders the fog, then tail-jumps to it.
 - Loader slot. On disk `[0xB2ED98]` holds the delay-load thunk `0x41C654`, which pushes the slot (`0x41C65F`)
-  before resolving it; `0x41C673` jumps through it. The hooks install only while the slot still holds the thunk. Any other value is another
-  hook: the engine, transparent fog and water hooks are not installed, while `LightStay` and the far-clip calls still
-  apply, and `CoAGraphics.log` names the slot's value.
+  before resolving it; `0x41C673` jumps through it. The hooks install only while the slot still holds the thunk. Any
+  other value is another hook: the engine, transparent fog and water hooks are not installed, while `LightStay` and the
+  far-clip calls still apply, and `CoAGraphics.log` names the slot's value.
 - Matrices. `0x6821A4` reads the camera-relative view matrix at Gx `+0x1B00 + 64·[+0x1AF8]` and then the projection at
   `+0xF88`. Gx `+0x1AF8` is the level of the view `CGxMatrixStack` (`m_xforms[10]`, 0x118 bytes each from `+0x1008`),
   which holds four matrices, so the level is read only below 4 (wowdecomp `CGxMatrixStack.h`). The engine builds its
@@ -78,7 +78,7 @@ Engine notes behind the code:
   (`83 C4 14`), `0x4F9218` (`E8 63 C3 2E 00`, world text) and the pass after its entry, which Extensions.dll detours:
   `0x7F0877 74 3C D9 05 48 8B D3 00 51 B9 A8 8E D3 00`, the moon tail jump `0x7F08AB B9 58 8F D3 00 E9 4B BB 1B 00`
   and `ret` at `0x7F08B5`. The entry `0x7F0870 83 3D CC 8C D3 00 00` is only logged (see Extensions.dll). The call
-  at `0x4F9213` itself is patched (see Transparent fog hooks).
+  at `0x4F9213` itself is patched (see [Transparent fog hooks](attaching.md)).
 - World render order. In `0x4F8EA0` the map render draws the sky, the WDL, terrain and the WMOs with their alpha
   batches, then M2 pass 0 (`0x4F911D`). Above water come M2 pass 2 (`0x4F9167 6A 02`), the liquid (`0x4F9170`),
   weather, the barrier effect and M2 pass 1 (`0x4F918C 6A 01`), under water pass 1, weather, the liquid (`0x4F91B0`)
@@ -86,26 +86,26 @@ Engine notes behind the code:
   `0x821A20` puts see-through batches (blend mode above 1 or alpha below 0.99999, `0x821F47`) in pass 1 on the
   camera's side of the model's liquid plane and in pass 2 beyond it. The liquid pass sets the Gx fog, draws the water
   (`0x790AA2`) and tail-jumps to the ripples `0x79D5E0`.
-- M2 batch fog. `0x81FB10` picks the fog colour by blend mode through `0xA45390` = {1, 1, 1, 2, 2, 3, 4, 0} (eight dwords; the second half starts at `0xA453A0`)
-  (`0x81FB7B 8B 04 8D 90 53 A4 00`) and the jump table `0x81FE7C` (`0x81FBA3 FF 24 85 7C FE 81 00` → `0x81FBAA`,
-  `0x81FCAE`, `0x81FCC2`, `0x81FCD8`): mode 1 is the lighting fog colour with alpha 0xFF (`0x81FC5D C6 45 FB FF`),
-  modes 2, 3 and 4 black, white and grey 0x80 with alpha 0 (`0x81FB20 33 DB`; `88 5D FB` at `0x81FCB7`, `0x81FCCD`
-  and `0x81FCE3`), mode 0 unfogged. From `0x81FCEE` to `0x81FD14` it pushes the exponent (`[eax+0xB4]` of the
-  lighting `[esi+0x70]`), the colour's address (`lea ecx, [ebp−4]`), the end (`+0xAC`) and the start (`+0xA8`),
-  calls the setter at `0x81FD15` (`E8 F6 34 05 00` → `0x873210`), then `0x873390(1)`, and pops the arguments
-  (`0x81FD1A 6A 01 E8 6F 36 05 00 83 C4 14`).
-- M2 unfogged batch. The batch is `esi` throughout `0x81FB10` (`0x81FB18 8B F1`; wowdecomp `CM2SceneRender::SetupLighting`);
-  seven calls reach it. It reads the material (`0x81FB58 8B 8E 98 00 00 00`), takes mode 0 when its flags have 0x2
-  (`0x81FB61 F6 01 02`) or the lighting's fog scale is not above 0, and otherwise the table entry of the blend mode at
-  material `+2` (`0x81FB77 0F B7 49 02`). Mode 0 jumps (`0x81FB86 3B C3 89 86 80 00 00 00 0F 84 92 01 00 00`) to
-  `0x81FD26 53 DD D8 E8 62 36 05 00 83 C4 04`, the upload `0x873390(0)` (`CShaderEffect::SetFogEnabled`) with `ebx` = 0,
-  and `0x81FD2E 83 C4 04` pops its argument.
+- M2 batch fog. `0x81FB10` picks the fog colour by blend mode through `0xA45390` = {1, 1, 1, 2, 2, 3, 4, 0} (eight
+  dwords; the second half starts at `0xA453A0`) (`0x81FB7B 8B 04 8D 90 53 A4 00`) and the jump table `0x81FE7C`
+  (`0x81FBA3 FF 24 85 7C FE 81 00` → `0x81FBAA`, `0x81FCAE`, `0x81FCC2`, `0x81FCD8`): mode 1 is the lighting fog colour
+  with alpha 0xFF (`0x81FC5D C6 45 FB FF`), modes 2, 3 and 4 black, white and grey 0x80 with alpha 0 (`0x81FB20 33 DB`;
+  `88 5D FB` at `0x81FCB7`, `0x81FCCD` and `0x81FCE3`), mode 0 unfogged. From `0x81FCEE` to `0x81FD14` it pushes the
+  exponent (`[eax+0xB4]` of the lighting `[esi+0x70]`), the colour's address (`lea ecx, [ebp−4]`), the end (`+0xAC`) and
+  the start (`+0xA8`), calls the setter at `0x81FD15` (`E8 F6 34 05 00` → `0x873210`), then `0x873390(1)`, and pops the
+  arguments (`0x81FD1A 6A 01 E8 6F 36 05 00 83 C4 14`).
+- M2 unfogged batch. The batch is `esi` throughout `0x81FB10` (`0x81FB18 8B F1`; wowdecomp
+  `CM2SceneRender::SetupLighting`); seven calls reach it. It reads the material (`0x81FB58 8B 8E 98 00 00 00`), takes
+  mode 0 when its flags have 0x2 (`0x81FB61 F6 01 02`) or the lighting's fog scale is not above 0, and otherwise the
+  table entry of the blend mode at material `+2` (`0x81FB77 0F B7 49 02`). Mode 0 jumps
+  (`0x81FB86 3B C3 89 86 80 00 00 00 0F 84 92 01 00 00`) to `0x81FD26 53 DD D8 E8 62 36 05 00 83 C4 04`, the upload
+  `0x873390(0)` (`CShaderEffect::SetFogEnabled`) with `ebx` = 0, and `0x81FD2E 83 C4 04` pops its argument.
   The upload (`55 8B EC 83 EC 10 83 7D 08 00 74 5D`) with 1 sets vertex c30 from the setter's stored constants at
-  `0xD43068` (`0x8733C6 68 68 30 D4 00 6A 1E 6A 00 FF D2`, written at `0x87327F A3 68 30 D4 00`); with 0 it sets c30 = (0,
-  1, 1, 0), fog 1 at every depth. The fog table `0xA45390` has no entry for blend mode 7 (the eighth dword is 0), so the
-  DLL gives the unfogged batch a colour only for modes 0 to 6 (lighting, lighting, lighting, black, black, white, grey).
-  Bytes read from the 12340 image (timestamp `0x4C2452FE`); the setter is called only from `0x7A84BA`, `0x7A9B35` and
-  `0x81FD15`, as LuxVelum's reading of the same image reports, which was not repeated here.
+  `0xD43068` (`0x8733C6 68 68 30 D4 00 6A 1E 6A 00 FF D2`, written at `0x87327F A3 68 30 D4 00`); with 0 it sets c30 =
+  (0, 1, 1, 0), fog 1 at every depth. The fog table `0xA45390` has no entry for blend mode 7 (the eighth dword is 0), so
+  the DLL gives the unfogged batch a colour only for modes 0 to 6 (lighting, lighting, lighting, black, black, white,
+  grey). Bytes read from the 12340 image (timestamp `0x4C2452FE`); the setter is called only from `0x7A84BA`, `0x7A9B35`
+  and `0x81FD15`, as LuxVelum's reading of the same image reports, which was not repeated here.
 - M2 fog setter. `0x873210` (`55 8B EC 83 EC 14 83 3D 20 30 D4 00 00`) writes the colour's bytes +2, +1 and +0 over
   255 (`0x873225 8B 75 14 0F B6 46 02`, `0x873242 0F B6 4E 01`, `0x873254 0F B6 16`) to pixel c2 and builds vertex
   `c30 = (−1/(end − start), end/(end − start), exponent, 0)` from the start and end (`0x873263 D9 45 0C D9 45 08 D8
@@ -191,16 +191,17 @@ Engine notes behind the code:
   the wrapper, and the client never reads a sampler state back or records a state block (`CGxDeviceD3d`).
 - Game clock. Read from the `Wow-Base-RDP.exe` image (timestamp `0x4C2452FE`) and the wowdecomp reconstruction. The
   day fraction `0xD38B04` is `DayNight::g_dnInfo.m_dayProgression`; the world frame rewrites it every frame from
-  `CGameTime::GameTimeGetDayProgression` (`0x76CFF0`) on `g_clientGameTime` (`0xD37F98`), whose `UpdateTime` (`0x7E2730`)
-  loads it at `0x7E273F` (`B9 98 7F D3 00`). The progression is `(now - [clock+0x3C]) * 0.001 * [clock+0x30] +
-  [clock+0x44]`, with the elapsed time 0 while `[clock+0x40]` is 0 (`0x76CFF7 80 7E 40 00`, `0x76D007 2B 46 3C`,
-  `0x76D024 D8 4E 30 D8 46 44`). `CGameTime::GameTimeSetTime` (`0x76D810`, `55 8B EC 83 EC 20 8B 45 08 53 56 8B D9 83 7B
-  24`; `this` in ecx, the time and a tick flag on the stack, `0x76D8FA C2 08 00`) stores the hour at `+4` and the minute
-  at `+0`, steps one minute back and ticks, which sets the tick time, the running flag and the base minute. Pinning the
-  clock writes the minute, hour, fractional minutes (`+0x34`), running flag and base minute each `Present`; resuming
-  calls `GameTimeSetTime` once with the pinned time. The server's `SMSG_GAME_TIME_UPDATE` ticks the clock through
-  `GameTimeSync`, so the pin is rewritten every frame. Maps with a time of day override and ghosts in the spirit realm
-  ignore the clock (`CGWorldFrame` at `WorldFrame.cpp:1588-1609`).
+  `CGameTime::GameTimeGetDayProgression` (`0x76CFF0`) on `g_clientGameTime` (`0xD37F98`), whose `UpdateTime`
+  (`0x7E2730`) loads it at `0x7E273F` (`B9 98 7F D3 00`). The progression is
+  `(now - [clock+0x3C]) * 0.001 * [clock+0x30] + [clock+0x44]`, with the elapsed time 0 while `[clock+0x40]` is 0
+  (`0x76CFF7 80 7E 40 00`, `0x76D007 2B 46 3C`, `0x76D024 D8 4E 30 D8 46 44`). `CGameTime::GameTimeSetTime` (`0x76D810`,
+  `55 8B EC 83 EC 20 8B 45 08 53 56 8B D9 83 7B 24`; `this` in ecx, the time and a tick flag on the stack,
+  `0x76D8FA C2 08 00`) stores the hour at `+4` and the minute at `+0`, steps one minute back and ticks, which sets the
+  tick time, the running flag and the base minute. Pinning the clock writes the minute, hour, fractional minutes
+  (`+0x34`), running flag and base minute each `Present`; resuming calls `GameTimeSetTime` once with the pinned time.
+  The server's `SMSG_GAME_TIME_UPDATE` ticks the clock through `GameTimeSync`, so the pin is rewritten every frame. Maps
+  with a time of day override and ghosts in the spirit realm ignore the clock (`CGWorldFrame` at
+  `WorldFrame.cpp:1588-1609`).
 - Not used. `0xD38B98` is fog group 0's exponent, which Extensions.dll overrides (group 0's end is `0xD38B94`), and
   `0xD38C9C` is a near-constant model lighting direction, not the visible sun, so the fog's light direction
   follows the sprite positions.

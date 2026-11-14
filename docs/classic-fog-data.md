@@ -1,11 +1,11 @@
 # Classic fog data
 
-`tools/convert_classic_fog.py` converts the WoW Forever fog and lighting kit (build 1.60.1.70009, a folder or its zip: the
-decoded `LightData`, `LightDataGlobalVolumeFog`, `LightParams` and `ZoneLightPoint` tables and the colour-grading LUTs,
-checked against the kit's `SHA256SUMS`) into `data/fogdata.bin`. The kit has no decrypted `Light` and `ZoneLight`, so
-lights and zone lights are carried byte for byte from a previous `fogdata.bin` (the shipped file keeps those of `9bf495a`,
-from 69876), or read from the Classic client's `Light.csv` and `ZoneLight.csv` exports. It checks that the fog table's
-layout hash is still `24290E20`, which keeps the column numbers valid:
+`tools/convert_classic_fog.py` converts the WoW Forever fog and lighting kit (build 1.60.1.70009, a folder or its zip:
+the decoded `LightData`, `LightDataGlobalVolumeFog`, `LightParams` and `ZoneLightPoint` tables and the colour-grading
+LUTs, checked against the kit's `SHA256SUMS`) into `data/fogdata.bin`. The kit has no decrypted `Light` and `ZoneLight`,
+so lights and zone lights are carried byte for byte from a previous `fogdata.bin` (the shipped file keeps those of
+`9bf495a`, from 69876), or read from the Classic client's `Light.csv` and `ZoneLight.csv` exports. It checks that the
+fog table's layout hash is still `24290E20`, which keeps the column numbers valid:
 
 ```powershell
 python tools/convert_classic_fog.py <kit folder or zip> --placements data/fogdata.bin data/fogdata.bin
@@ -19,13 +19,13 @@ blends the Classic lights around the camera:
 - otherwise the map's global light.
 
 Each light uses the condition slot the client uses for its stock lighting: the slot a screen effect forces (the ghost
-effect forces slot 4, death), otherwise clear weather (slot 0) blended toward storm (slot 2) by the client's storm weight.
-The two time keys around the current time are interpolated, and layers are paired by their Classic layer index. Storm light params
-without fog keys (31 lights, among them light 42 in the Eastern Plaguelands) keep the clear layers through the storm
-instead of fading the fog out with the rain.
+effect forces slot 4, death), otherwise clear weather (slot 0) blended toward storm (slot 2) by the client's storm
+weight. The two time keys around the current time are interpolated, and layers are paired by their Classic layer index.
+Storm light params without fog keys (31 lights, among them light 42 in the Eastern Plaguelands) keep the clear layers
+through the storm instead of fading the fog out with the rain.
 
-Then the Classic transforms apply: density ×0.01; heights relative to the player when flag bit 1 is set; shadow colour and
-density for flag bit 0 while the light is below the horizon; `1 + strength·((d − start)/range)^exponent` over the
+Then the Classic transforms apply: density ×0.01; heights relative to the player when flag bit 1 is set; shadow colour
+and density for flag bit 0 while the light is below the horizon; `1 + strength·((d − start)/range)^exponent` over the
 `MaxDistance` fog range; and scatter intensities up to 50 in linear light. The sun scattering is scaled by the client's
 direct-light luminance over Classic's, capped at 1. That keeps the fog consistent with the older client's darker
 lighting. It is a compatibility calibration, not a reproduction of the modern renderer.
@@ -106,13 +106,13 @@ Classic lights, light 77 at the harbour among them). The Classic noise is left o
 Northrend and made Netherstorm look worse. The emissive, shadow and noise colours take the hue of the new light's fog
 band (band 7) at the template's luminance scaled by the ratio of the two lights' fog-band luminance (0.5–2), the sun
 scattering and the direct light likewise from the direct band (band 0), and the density follows the ratio of the fog
-distances (float band 0, 0.5–2, median 0.87 over Outland and Northrend). The glow is the Forever glow of the template's params in the same slot: the 3.3.5
-`LightParams` glow drives the old client's bloom, is far higher (1.0 in Ashenvale where Forever has 0) and washed the
-colours out when a test build used it on every map. Recipes shared by several lights are written once; the run first drops the lights, params and zone lights it generated
-(ids from 1000000 up), so it is repeatable on its own output and leaves the Classic lights and zone lights byte for
-byte. Run it again after `convert_classic_fog.py`, which keeps only the kit's light params and the zone lights the kit
-has points for. 445 lights on 47 maps come from 194 templates, and one more light is a copy for Northrend's zone
-outlines (below; 3.2 MB in all).
+distances (float band 0, 0.5–2, median 0.87 over Outland and Northrend). The glow is the Forever glow of the template's
+params in the same slot: the 3.3.5 `LightParams` glow drives the old client's bloom, is far higher (1.0 in Ashenvale
+where Forever has 0) and washed the colours out when a test build used it on every map. Recipes shared by several lights
+are written once; the run first drops the lights, params and zone lights it generated (ids from 1000000 up), so it is
+repeatable on its own output and leaves the Classic lights and zone lights byte for byte. Run it again after
+`convert_classic_fog.py`, which keeps only the kit's light params and the zone lights the kit has points for. 445 lights
+on 47 maps come from 194 templates, and one more light is a copy for Northrend's zone outlines (below; 3.2 MB in all).
 
 The converted layers carry flag 0x10 where the client draws its sky without sun and moon: the light params' skybox
 (`LightParams` column 2) lacks `LightSkybox` flag 0x2, which adds the procedural sky to the skybox model, or the sun
@@ -168,16 +168,16 @@ colours at run time toward the hue of the client's current stock fog colour, whi
 follows the weather, at each colour's own luminance: the stock colour itself is far darker than the Classic emissive
 (0x282A2A against about 0.5 at dusk in Hellfire Peninsula), so taking it whole would blacken the fog.
 
-The phase of the Classic sun and moon scattering peaks at 1 toward the light. The authored intensities rise as g falls, to
-about 4π for evenly scattering rows, which suggests that the modern lookup is energy-normalised (inferred; it is not in
-the kit). `ClassicPhase=1` multiplies the scattering by `k(g) = (1+g)/(4π(1−g)²)`, capped at g = 0.95.
+The phase of the Classic sun and moon scattering peaks at 1 toward the light. The authored intensities rise as g falls,
+to about 4π for evenly scattering rows, which suggests that the modern lookup is energy-normalised (inferred; it is not
+in the kit). `ClassicPhase=1` multiplies the scattering by `k(g) = (1+g)/(4π(1−g)²)`, capped at g = 0.95.
 
 **Authored noise.** Layers with flag bit 2 modulate their density as the modern global fog kernel does (shader 6674335,
-variant 002). Two octaves sample a tileable 3D noise volume at `frac((p − offset_i)·inverseTile_i)`. Their average passes
-through a fixed S-curve of contrast 20 about 0.5, and `f = lerp(1, curve, alpha)` scales the density, while the emission
-moves toward the fade colour by `1 − f`. So storm fog becomes patchier and about half as dense. It is off by default
-(`ClassicNoise=0`), as a tester judged the storms without it right (upstream, 2026-10-25). Alpha is the share of a
-layer's blend weight that carries noise, and each octave scrolls as a phase in tiles, so a blend that changes the tile
+variant 002). Two octaves sample a tileable 3D noise volume at `frac((p − offset_i)·inverseTile_i)`. Their average
+passes through a fixed S-curve of contrast 20 about 0.5, and `f = lerp(1, curve, alpha)` scales the density, while the
+emission moves toward the fade colour by `1 − f`. So storm fog becomes patchier and about half as dense. It is off by
+default (`ClassicNoise=0`), as a tester judged the storms without it right (upstream, 2026-10-25). Alpha is the share of
+a layer's blend weight that carries noise, and each octave scrolls as a phase in tiles, so a blend that changes the tile
 size scales the pattern about the camera. The modern `t_perlinNoise3D` is not in the kit; the volume here is a 64³
 tileable Perlin noise built at load.
 
@@ -200,23 +200,23 @@ their depth reads per march near the strided shaders' (24 × 6 against 8 × 12 a
 with its per-frame jitter, so a thin occluder that falls between two taps in one frame is caught in others. In-game,
 before the change, a Duskwood storm composite took 6.1–6.2 ms against 2.0–2.1 ms for a clear Kalimdor scene (median GPU
 time per minute, 1920×1200, Radeon 780M under DXVK). In the harness's `--scene performance` under DXVK,
-`classic-storm-lamps8` fell from 5.33 to 5.06 ms at mid quality and from 6.94 to 6.18 ms at high quality. The storm march
-passes the wall, world shadow map and terrain shadow checks of the shadowed march at every quality. On grazing water the rows
-between the low-resolution taps match no tap. Where the lit composite marched them again at the mean, they showed as
-bright horizontal lines one low-resolution texel apart (inferred from the code and a tester's screenshot of grazing
-water in rain; not yet confirmed in game). So under noise it interpolates the filtered fog of the taps on the pixel's
-plane instead. It takes the filtered fog rather than the current march, whose samples jitter each frame, so the noise
-cannot turn the jitter into shimmer on every other row (inferred). In the harness, at thin silhouettes with a noise of
-0.40 the lit composite that marches without the noise misses the noisy fog by 188/255 in transmittance and the lit noisy
-composite by 0.53/255; the split twin's sides beside them miss by 0.53/255. The shadowed noisy composite is checked only
-as the one the renderer draws for a storm with shafts, not at silhouettes. Upstream's change (LuxVelum `7337c37`, which
-has no shadowed families; the shadowed noisy composite is ours); seen in the harness only.
+`classic-storm-lamps8` fell from 5.33 to 5.06 ms at mid quality and from 6.94 to 6.18 ms at high quality. The storm
+march passes the wall, world shadow map and terrain shadow checks of the shadowed march at every quality. On grazing
+water the rows between the low-resolution taps match no tap. Where the lit composite marched them again at the mean,
+they showed as bright horizontal lines one low-resolution texel apart (inferred from the code and a tester's screenshot
+of grazing water in rain; not yet confirmed in game). So under noise it interpolates the filtered fog of the taps on the
+pixel's plane instead. It takes the filtered fog rather than the current march, whose samples jitter each frame, so the
+noise cannot turn the jitter into shimmer on every other row (inferred). In the harness, at thin silhouettes with a
+noise of 0.40 the lit composite that marches without the noise misses the noisy fog by 188/255 in transmittance and the
+lit noisy composite by 0.53/255; the split twin's sides beside them miss by 0.53/255. The shadowed noisy composite is
+checked only as the one the renderer draws for a storm with shafts, not at silhouettes. Upstream's change (LuxVelum
+`7337c37`, which has no shadowed families; the shadowed noisy composite is ours); seen in the harness only.
 
 `fogdata.bin` format 4 holds the lights, the light params they reference (with `LightParams.Glow`), the fog keys (with a
-grading curve index), the layers, the zone lights and their outlines, and the grading curves. The loader rejects any other
-format. The layer noise columns are inferred (`FogData::UnpackNoise`): c4 the fade colour, c16–18 and c19–21 the octaves'
-scroll directions, c27[i] octave i's tile in hundreds of yards, c28[i] its drift in yd/s. c24 is carried raw and unused.
-`LightData.ColorGradingFileDataID` names a 32³ LUT. Every LUT that placed lights reach applies one curve alike to R, G and
-B, so the file keeps 32 codes per LUT, and the converter fails otherwise (`DarkerColorGradingFileDataID` is left out). The
-curve is interpolated between the nearest keys that set one, wrapping past midnight (inferred). Glow and grading blend
-like the fog, on every map with a placed light.
+grading curve index), the layers, the zone lights and their outlines, and the grading curves. The loader rejects any
+other format. The layer noise columns are inferred (`FogData::UnpackNoise`): c4 the fade colour, c16–18 and c19–21 the
+octaves' scroll directions, c27[i] octave i's tile in hundreds of yards, c28[i] its drift in yd/s. c24 is carried raw
+and unused. `LightData.ColorGradingFileDataID` names a 32³ LUT. Every LUT that placed lights reach applies one curve
+alike to R, G and B, so the file keeps 32 codes per LUT, and the converter fails otherwise
+(`DarkerColorGradingFileDataID` is left out). The curve is interpolated between the nearest keys that set one, wrapping
+past midnight (inferred). Glow and grading blend like the fog, on every map with a placed light.
