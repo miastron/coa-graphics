@@ -8,8 +8,10 @@ shadow lift under lamps (`d382061`, seen working in game 2026-11-11), the stenci
 not installed: the Phase 3 transfer sheet (`24fcad9`, harness only). Phase 3 step 2, relative light strengths
 (`5a745bb`, `a350256`), is installed and the owner saw it working in game on 2026-11-12. Installed, never committed: the
 spells-first build of 2026-11-12/13 (Phase 3, "Spell lights on surfaces"), now superseded; played once, spells and lamps
-fight for slots. Committed, not installed: the reserved spell slots (`f833105`, built 2026-11-14, not played). The
-large items have files in `plans/`; the design and evidence behind the code are in `docs/`.
+fight for slots. Committed and installed 2026-11-15: the reserved spell slots (`f833105`; spells filled the slots in
+the log, the owner's verdict on the look is pending) and the CPU timers (`06e3f05`). Committed, not installed: the
+cheaper lamp selection (`af0fe62`) and the view planes built once per walk (Phase 2). The large items have files in
+`plans/`; the design and evidence behind the code are in `docs/`.
 
 ## Rules for every item
 
@@ -61,9 +63,14 @@ Nothing new is built until the owner has played what is committed. Read `CoAGrap
 
 ## Phase 2. Measurement
 
-Details in [plans/performance.md](plans/performance.md). CPU timers are built and installed (uncommitted; they log at
-`LogLevel=1`); the first game log (Elwynn, by day) is in the plan. Open: the same at night, in a storm and in a Reforged
-area, and the surface pass at 1.4-1.9 ms in the game against 0.6-0.75 in the harness.
+Details in [plans/performance.md](plans/performance.md). CPU timers are committed and installed (they log at
+`LogLevel=1`); two game logs (Elwynn and Goldshire, by day) are in the plan: our CPU work is 2-3 ms of a 27-43 ms frame,
+tree sway (1.0-1.4 ms in the forest) is the one cost worth a plan (Phase 7 item 4), grass instancing is not worth it.
+The light walk (0.45-0.65 ms) visits the client's whole light table; a benchmark and two behaviour-preserving
+speed-ups (pinned by a golden hash) cut it by about a quarter in the harness, not yet seen in the game.
+Open: a game log of the faster walk (and whether its time still climbs with the table), the same at night, in a storm
+and in a Reforged area, and the surface pass at 1.4-1.9 ms in the game against 0.6-0.75 in the harness. The 5-spells-
+in-4-slots lines (19:58:30) are probably a fading light overlapping a new one; unchecked.
 
 ## Phase 3. Settings that transfer (agreed with the owner, 2026-11-10)
 

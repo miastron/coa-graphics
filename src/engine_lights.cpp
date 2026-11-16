@@ -173,11 +173,11 @@ struct ViewPlane
     float offset;
 };
 
-void ViewSpacePosition(const LocalPointLight& light, const LocalLightCamera& camera, float out[3])
+void ViewSpacePosition(const float position[3], const LocalLightCamera& camera, float out[3])
 {
     float relative[3];
     for (int i = 0; i < 3; ++i)
-        relative[i] = light.position[i] - camera.position[i];
+        relative[i] = position[i] - camera.position[i];
     const float* m = camera.cameraRelativeView;
     for (int j = 0; j < 3; ++j)
         out[j] = relative[0] * m[0 * 4 + j] + relative[1] * m[1 * 4 + j] + relative[2] * m[2 * 4 + j];
@@ -196,14 +196,58 @@ bool ProjectsView(const LocalLightCamera& camera)
     return std::isfinite(p[0]) && std::isfinite(p[5]) && p[0] != 0.0f && p[5] != 0.0f;
 }
 
-bool SphereBeyondPlane(const float centre[3], float radius, const ViewPlane& plane)
+constexpr int kViewPlaneCount = 5;
+
+struct ViewFrustum
 {
-    const float* n = plane.normal;
-    const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    bool projects = false;
+    ViewPlane planes[kViewPlaneCount] = {};
+    float lengths[kViewPlaneCount] = {};
+};
+
+ViewFrustum BuildViewFrustum(const LocalLightCamera& camera)
+{
+    ViewFrustum frustum;
+    frustum.projects = ProjectsView(camera);
+    if (!frustum.projects)
+        return frustum;
+    const float* p = camera.glProjection;
+    const ViewPlane planes[kViewPlaneCount] = {
+        {{0.0f, 0.0f, -1.0f}, ProjectionNear(p)},
+        {{p[0], 0.0f, p[8] - 1.0f}, 0.0f},
+        {{-p[0], 0.0f, -p[8] - 1.0f}, 0.0f},
+        {{0.0f, p[5], p[9] - 1.0f}, 0.0f},
+        {{0.0f, -p[5], -p[9] - 1.0f}, 0.0f},
+    };
+    for (int i = 0; i < kViewPlaneCount; ++i)
+    {
+        const float* n = planes[i].normal;
+        frustum.planes[i] = planes[i];
+        frustum.lengths[i] = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    }
+    return frustum;
+}
+
+bool SphereBeyondPlane(const float centre[3], float radius, const ViewPlane& plane, float length)
+{
     if (!(length > 0.0f))
         return false;
+    const float* n = plane.normal;
     const float signedDistance = (n[0] * centre[0] + n[1] * centre[1] + n[2] * centre[2] + plane.offset) / length;
     return signedDistance > radius;
+}
+
+bool SphereInFrustum(const ViewFrustum& frustum, const LocalLightCamera& camera, const float position[3],
+                     float radius)
+{
+    if (!frustum.projects)
+        return true;
+    float centre[3];
+    ViewSpacePosition(position, camera, centre);
+    for (int i = 0; i < kViewPlaneCount; ++i)
+        if (SphereBeyondPlane(centre, radius, frustum.planes[i], frustum.lengths[i]))
+            return false;
+    return true;
 }
 
 bool SupportedLayoutUnsafe()
@@ -270,14 +314,16 @@ bool ModelStampsMatch()
     }
 }
 
-bool ModelHiddenInView(const NativePointLight& native, uint32_t sceneStamp, const LocalLightCamera& camera)
+bool ModelHiddenInView(const NativePointLight& native, uint32_t sceneStamp, const LocalLightCamera& camera,
+                       const ViewFrustum& frustum)
 {
     if (sceneStamp - native.frameStamp <= kHiddenModelFrames)
         return false;
-    LocalPointLight centre;
-    std::memcpy(centre.position, native.position, sizeof(centre.position));
-    return PointLightMeetsView(centre, camera, -kHiddenLightViewInset);
+    return SphereInFrustum(frustum, camera, native.position, 0.0f - kHiddenLightViewInset);
 }
+
+LocalLightSelection SelectInView(LocalLightInputs& out, const LocalPointLight& light, const LocalLightCamera& camera,
+                                 const ViewFrustum& frustum, const PointLightUpload& upload);
 
 bool LinkedIntoTable(const NativePointLight& native, uintptr_t scene, uintptr_t previousLink)
 {
@@ -311,6 +357,7 @@ LocalLightCapture CapturePointLightsUnsafe(uintptr_t sceneSlot, const LocalLight
     if (!ValidPointer(buckets, kPointLightBucketCount * sizeof(uintptr_t)))
         return LocalLightCapture::DamagedTable;
     uint32_t nodeCount = 0;
+    const ViewFrustum frustum = BuildViewFrustum(camera);
     const uint32_t cameraX = LightGridCell(camera.position[0]);
     const uint32_t cameraY = LightGridCell(camera.position[1]);
     for (const GridOffset& offset : GridOffsetsNearestFirst())
@@ -334,10 +381,10 @@ LocalLightCapture CapturePointLightsUnsafe(uintptr_t sceneSlot, const LocalLight
                 ++out.skippedNonPoint;
             else if (!native.enabled)
                 ++out.skippedDisabled;
-            else if (upload.followObjects && ModelHiddenInView(native, sceneStamp, camera))
+            else if (upload.followObjects && ModelHiddenInView(native, sceneStamp, camera, frustum))
                 ++out.skippedHidden;
             else
-                engine::SelectLocalPointLightInView(out, CapturedLight(native, address), camera, upload);
+                SelectInView(out, CapturedLight(native, address), camera, frustum, upload);
             previousLink = address + offsetof(NativePointLight, next);
             address = native.next;
         }
@@ -537,14 +584,15 @@ float LampCutoff(const LocalPointLight& light, const PointLightUpload& upload, f
 }
 
 LocalLightSelection SelectLampInView(LocalLightInputs& out, const LocalPointLight& light,
-                                     const LocalLightCamera& camera, const PointLightUpload& upload)
+                                     const LocalLightCamera& camera, const ViewFrustum& frustum,
+                                     const PointLightUpload& upload)
 {
     float peak = 0.0f;
     LocalPointLight probe = light;
     probe.cutoff = LampCutoff(light, upload, peak);
     if (!(probe.cutoff > 0.0f))
         return LocalLightSelection::TooFaint;
-    if (!PointLightMeetsView(probe, camera))
+    if (!SphereInFrustum(frustum, camera, probe.position, probe.cutoff))
         return LocalLightSelection::OutsideView;
     probe.rankPriority = engine::LocalLightPriorityForPeak(peak, light, camera.position);
     if (InsertionIndex(out.candidates, out.candidateCount, probe, camera.position) >= kLocalLightCandidatePool)
@@ -555,17 +603,17 @@ LocalLightSelection SelectLampInView(LocalLightInputs& out, const LocalPointLigh
 }
 
 LocalLightSelection SelectInView(LocalLightInputs& out, const LocalPointLight& light, const LocalLightCamera& camera,
-                                 const PointLightUpload& upload)
+                                 const ViewFrustum& frustum, const PointLightUpload& upload)
 {
     LocalPointLight candidate;
     if (!CandidateInputsValid(out, light, camera.position, upload))
         return LocalLightSelection::InvalidInputs;
     if (!IsSpell(light))
-        return SelectLampInView(out, light, camera, upload);
+        return SelectLampInView(out, light, camera, frustum, upload);
     const LocalLightSelection bound = BoundAndCounted(out, light, upload, candidate);
     if (bound != LocalLightSelection::Selected)
         return bound;
-    if (!PointLightMeetsView(candidate, camera))
+    if (!SphereInFrustum(frustum, camera, candidate.position, candidate.cutoff))
         return LocalLightSelection::OutsideView;
     return RankCandidate(out, candidate, camera.position, camera.focus, upload);
 }
@@ -573,22 +621,7 @@ LocalLightSelection SelectInView(LocalLightInputs& out, const LocalPointLight& l
 
 bool PointLightMeetsView(const LocalPointLight& light, const LocalLightCamera& camera, float margin)
 {
-    if (!ProjectsView(camera))
-        return true;
-    float centre[3];
-    ViewSpacePosition(light, camera, centre);
-    const float* p = camera.glProjection;
-    const ViewPlane planes[] = {
-        {{0.0f, 0.0f, -1.0f}, ProjectionNear(p)},
-        {{p[0], 0.0f, p[8] - 1.0f}, 0.0f},
-        {{-p[0], 0.0f, -p[8] - 1.0f}, 0.0f},
-        {{0.0f, p[5], p[9] - 1.0f}, 0.0f},
-        {{0.0f, -p[5], -p[9] - 1.0f}, 0.0f},
-    };
-    for (const ViewPlane& plane : planes)
-        if (SphereBeyondPlane(centre, light.cutoff + margin, plane))
-            return false;
-    return true;
+    return SphereInFrustum(BuildViewFrustum(camera), camera, light.position, light.cutoff + margin);
 }
 
 namespace engine
@@ -714,13 +747,13 @@ bool SelectLocalPointLight(LocalLightInputs& out, const LocalPointLight& light, 
 bool SelectLocalPointLightInView(LocalLightInputs& out, const LocalPointLight& light,
                                  const LocalLightCamera& camera, const PointLightUpload& upload)
 {
-    return SelectInView(out, light, camera, upload) == LocalLightSelection::Selected;
+    return SelectInView(out, light, camera, BuildViewFrustum(camera), upload) == LocalLightSelection::Selected;
 }
 
 LocalLightSelection SelectLocalPointLightInViewFor(LocalLightInputs& out, const LocalPointLight& light,
                                                    const LocalLightCamera& camera, const PointLightUpload& upload)
 {
-    return SelectInView(out, light, camera, upload);
+    return SelectInView(out, light, camera, BuildViewFrustum(camera), upload);
 }
 
 const char* LocalLightSelectionName(LocalLightSelection selection)

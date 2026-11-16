@@ -36,8 +36,13 @@
    Best of 300 warm walks, ns per node beyond an empty walk, old to new: outside the view 258 to 178, in view 333 to
    260, mixed 218 to 181 (17-31% lower); cold-cache runs are too noisy to show a gain. Smaller than the six `pow` calls
    suggested: the rest is the cutoff's square roots, the five-plane view test (a square root each) and the node
-   copies. In the game, 0.45 ms should fall by about 0.1 ms. Open: precompute the plane lengths once per walk.
-   Measure benchmark changes in one process: runs on this APU alternate between two speeds, 2x apart.
+   copies. In the game, 0.45 ms should fall by about 0.1 ms.
+   Then, uncommitted: the five view planes and their lengths are built once per walk (`ViewFrustum`) instead of a
+   square root per plane per node; `PointLightMeetsView` builds one per call, so the stabiliser is unchanged. Best warm
+   walk of five alternating runs of the old and new binaries, us: hidden 26.9 to 15.8, outside the view 94.1 to 83.4,
+   in view 135.5 to 123.6, mixed 95.0 to 84.3. A single run can mislead: runs on this APU alternate between speeds up
+   to 2x apart, and one pair of processes showed a false 50% loss for in-view nodes. Compare binaries by alternating
+   runs and taking the best.
 2. **Pass timers in the harness (done).** `--scene performance` prints the pass timers the game logs. DXVK, 1920x1080,
    quality 2, street scene, ms: fog 3.4 (no lights) to 10.5 (flood8); march 1.2 to 7.1; temporal about 0.5; surface
    lights 0.58 with no light reaching, 0.6-0.75 with lights; composite 1.5-2.0. Owner's game, same night, 1920x1200:
