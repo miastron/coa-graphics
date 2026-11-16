@@ -2951,6 +2951,7 @@ void CheckSettingsWindowKeepsItsSize(Harness& h, const PanelRect& expected, cons
 #include "fog_integration_checks.h"
 #include "local_lights_checks.h"
 #include "light_walk_benchmark.h"
+#include "light_selection_checks.h"
 #include "local_light_stabiliser_checks.h"
 #include "spell_light_checks.h"
 #include "client_light_stay_checks.h"
@@ -3385,6 +3386,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
         RUN_GROUP(CheckLocalLightReachFollowsRegion());
         RUN_GROUP(CheckPointLightTableCapture());
         RUN_GROUP(light_walk_benchmark::CheckLightWalkBenchmark());
+        RUN_GROUP(light_selection_checks::CheckSelectionIsUnchanged());
         RUN_GROUP(CheckLightsFollowTheirObjects());
         RUN_GROUP(CheckInteriorInputsSurviveAnIncompleteWalk());
         RUN_GROUP(CheckHdrLocalLightColours());

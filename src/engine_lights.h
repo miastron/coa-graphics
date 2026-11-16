@@ -127,10 +127,13 @@ constexpr uintptr_t kWorldM2Scene = 0x00CD754C;
 
 PointLightUpload SourceUpload(const PointLightUpload& upload, LocalLightSource source);
 void UploadedPointLightColor(const float captured[3], const PointLightUpload& upload, float uploaded[3]);
+float UploadedPointLightPeak(const float captured[3], const PointLightUpload& upload);
 float UnscaledShareOfUploadedColor(const LocalPointLight& light, const PointLightUpload& upload);
 float DistanceWhereAttenuationReaches(const float attenuation[3], double denominator);
 float PointLightCutoff(const float color[3], const float attenuation[3], float reach = 1.0f);
+float PointLightCutoffForPeak(float peak, const float attenuation[3], float reach);
 double LocalLightPriority(const LocalPointLight& light, const float cameraPosition[3]);
+double LocalLightPriorityForPeak(float peak, const LocalPointLight& light, const float cameraPosition[3]);
 void CharacterLightPoint(const float focus[3], float point[3]);
 double SpellLightRank(const LocalPointLight& light, const float characterPoint[3]);
 float SpellLightReachAtUnitIntensity(const LocalPointLight& light, const PointLightUpload& upload);

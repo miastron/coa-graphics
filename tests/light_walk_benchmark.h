@@ -147,7 +147,7 @@ double MedianWalkSeconds(BenchTable& table, const LocalLightCamera& camera, Loca
         last = out;
     }
     std::sort(seconds.begin(), seconds.end());
-    return seconds[seconds.size() / 2];
+    return coldCaches ? seconds[seconds.size() / 2] : seconds.front();
 }
 
 const char* NameOf(NodeKind kind)

@@ -27,12 +27,17 @@
    of 5.2 us): hidden 27-55 (44-100), outside the view 144-249 (278-487), in view 182 (355), mixed 30% hidden, 40%
    outside, 30% in view 120 (230); cold caches (64 MB flushed before each walk): hidden 67, in view 224, mixed 203.
    Warm runs vary up to 2x between runs on this APU. Nodes cost 100-480 ns, not the game's 900: cold caches explain
-   only 1.3x of the rest. Cause of the per-node cost: `LinearChannel` calls `pow` (gamma 2.2) three times for the
-   uploaded colour and three more in `UnscaledShareOfUploadedColor`, for every node that is not hidden, whether or not
-   it reaches the view. The peak of the uploaded colour needs at most one `pow` (`pow` is monotonic; above a peak of 1
-   the peak channel stays the peak), and the full colour and share are needed only for nodes that enter the pool.
-   Next, if wanted: compute the cutoff from the peak, the colour and share after the view test and only for inserted
-   candidates. The result stays the same; `local_lights_checks.h` and the benchmark's classification checks guard it.
+   only 1.3x of the rest. A non-hidden node ran `pow` (gamma 2.2) six times (three for the uploaded colour, three in
+   `UnscaledShareOfUploadedColor`) whether or not it reached the view.
+   Done, uncommitted: a lamp's cutoff, view test and pool test now use the uploaded peak (`UploadedPointLightPeak`, at
+   most one `pow`); the full colour and share are computed only for lamps that enter the pool. Spell lights keep the
+   old path. `light_selection_checks.h` pins a hash of 4,000 seeded world and spell lights (five upload settings, two
+   cameras, every verdict) taken from the old code, and checks the peak helper bit for bit over 400,000 colours.
+   Best of 300 warm walks, ns per node beyond an empty walk, old to new: outside the view 258 to 178, in view 333 to
+   260, mixed 218 to 181 (17-31% lower); cold-cache runs are too noisy to show a gain. Smaller than the six `pow` calls
+   suggested: the rest is the cutoff's square roots, the five-plane view test (a square root each) and the node
+   copies. In the game, 0.45 ms should fall by about 0.1 ms. Open: precompute the plane lengths once per walk.
+   Measure benchmark changes in one process: runs on this APU alternate between two speeds, 2x apart.
 2. **Pass timers in the harness (done).** `--scene performance` prints the pass timers the game logs. DXVK, 1920x1080,
    quality 2, street scene, ms: fog 3.4 (no lights) to 10.5 (flood8); march 1.2 to 7.1; temporal about 0.5; surface
    lights 0.58 with no light reaching, 0.6-0.75 with lights; composite 1.5-2.0. Owner's game, same night, 1920x1200:

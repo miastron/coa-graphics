@@ -115,12 +115,19 @@ bool Precedes(const LocalPointLight& a, const LocalPointLight& b, const float ra
     return false;
 }
 
-uint32_t InsertRankedLight(LocalPointLight* list, uint32_t& count, uint32_t capacity,
-                           const LocalPointLight& candidate, const float rankPoint[3])
+uint32_t InsertionIndex(const LocalPointLight* list, uint32_t count, const LocalPointLight& candidate,
+                        const float rankPoint[3])
 {
     uint32_t index = 0;
     while (index < count && !Precedes(candidate, list[index], rankPoint))
         ++index;
+    return index;
+}
+
+uint32_t InsertRankedLight(LocalPointLight* list, uint32_t& count, uint32_t capacity,
+                           const LocalPointLight& candidate, const float rankPoint[3])
+{
+    const uint32_t index = InsertionIndex(list, count, candidate, rankPoint);
     if (index == capacity)
         return capacity;
     const uint32_t newCount = std::min(count + 1, capacity);
@@ -521,12 +528,40 @@ LocalLightSelection RankCandidate(LocalLightInputs& out, const LocalPointLight& 
     return selection;
 }
 
+float LampCutoff(const LocalPointLight& light, const PointLightUpload& upload, float& peak)
+{
+    peak = engine::UploadedPointLightPeak(light.color, upload);
+    if (!(peak >= 0.0f && peak <= kMaxUploadedLightComponent))
+        return 0.0f;
+    return engine::PointLightCutoffForPeak(peak, light.attenuation, upload.reach);
+}
+
+LocalLightSelection SelectLampInView(LocalLightInputs& out, const LocalPointLight& light,
+                                     const LocalLightCamera& camera, const PointLightUpload& upload)
+{
+    float peak = 0.0f;
+    LocalPointLight probe = light;
+    probe.cutoff = LampCutoff(light, upload, peak);
+    if (!(probe.cutoff > 0.0f))
+        return LocalLightSelection::TooFaint;
+    if (!PointLightMeetsView(probe, camera))
+        return LocalLightSelection::OutsideView;
+    probe.rankPriority = engine::LocalLightPriorityForPeak(peak, light, camera.position);
+    if (InsertionIndex(out.candidates, out.candidateCount, probe, camera.position) >= kLocalLightCandidatePool)
+        return LocalLightSelection::OutsidePool;
+    LocalPointLight candidate;
+    BoundCandidate(light, upload, candidate);
+    return RankCandidate(out, candidate, camera.position, camera.focus, upload);
+}
+
 LocalLightSelection SelectInView(LocalLightInputs& out, const LocalPointLight& light, const LocalLightCamera& camera,
                                  const PointLightUpload& upload)
 {
     LocalPointLight candidate;
     if (!CandidateInputsValid(out, light, camera.position, upload))
         return LocalLightSelection::InvalidInputs;
+    if (!IsSpell(light))
+        return SelectLampInView(out, light, camera, upload);
     const LocalLightSelection bound = BoundAndCounted(out, light, upload, candidate);
     if (bound != LocalLightSelection::Selected)
         return bound;
@@ -576,6 +611,13 @@ void UploadedPointLightColor(const float captured[3], const PointLightUpload& up
                                            : std::max(captured[channel], 0.0f)) * upload.intensity;
 }
 
+float UploadedPointLightPeak(const float captured[3], const PointLightUpload& upload)
+{
+    const float peak = PeakColor(captured);
+    const float channel = upload.linear ? LinearChannel(peak, peak) : std::max(peak, 0.0f);
+    return channel * upload.intensity;
+}
+
 float UnscaledShareOfUploadedColor(const LocalPointLight& light, const PointLightUpload& upload)
 {
     if (!(light.sourceIntensity > 0.0f))
@@ -606,23 +648,34 @@ float DistanceWhereAttenuationReaches(const float attenuation[3], double denomin
     return static_cast<float>(std::min(radius, static_cast<double>(kMaxLocalPointLightRadius)));
 }
 
-float PointLightCutoff(const float color[3], const float attenuation[3], float reach)
+float PointLightCutoffForPeak(float peak, const float attenuation[3], float reach)
 {
-    if (!ValidVector(color, 0.0f, kMaxUploadedLightComponent) ||
-        !ValidVector(attenuation, 0.0f, kMaxAttenuationCoefficient) || !std::isfinite(reach) || reach < 0.0f)
+    if (!ValidVector(attenuation, 0.0f, kMaxAttenuationCoefficient) || !std::isfinite(reach) || reach < 0.0f)
         return 0.0f;
-    const double peak = PeakColor(color) * reach;
-    if (peak <= 0.0)
+    const double reached = peak * reach;
+    if (reached <= 0.0)
         return 0.0f;
-    return DistanceWhereAttenuationReaches(attenuation, peak / kLocalPointLightContributionCutoff);
+    return DistanceWhereAttenuationReaches(attenuation, reached / kLocalPointLightContributionCutoff);
 }
 
-double LocalLightPriority(const LocalPointLight& light, const float cameraPosition[3])
+float PointLightCutoff(const float color[3], const float attenuation[3], float reach)
+{
+    if (!ValidVector(color, 0.0f, kMaxUploadedLightComponent))
+        return 0.0f;
+    return PointLightCutoffForPeak(PeakColor(color), attenuation, reach);
+}
+
+double LocalLightPriorityForPeak(float peak, const LocalPointLight& light, const float cameraPosition[3])
 {
     const double distanceSquared = SquaredDistance(light.position, cameraPosition);
     const double denominator = light.attenuation[0] + light.attenuation[1] * std::sqrt(distanceSquared) +
                                light.attenuation[2] * distanceSquared;
-    return PeakColor(light.uploadedColor) / std::max(denominator, 1.0);
+    return peak / std::max(denominator, 1.0);
+}
+
+double LocalLightPriority(const LocalPointLight& light, const float cameraPosition[3])
+{
+    return LocalLightPriorityForPeak(PeakColor(light.uploadedColor), light, cameraPosition);
 }
 
 void CharacterLightPoint(const float focus[3], float point[3])
