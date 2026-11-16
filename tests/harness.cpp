@@ -16,6 +16,7 @@
 #include "image_quality.h"
 #include "ini_section.h"
 #include "light_on_screen.h"
+#include "cpu_timing.h"
 #include "local_light_stabiliser.h"
 #include "log.h"
 #include "msaa_depth.h"
@@ -2949,6 +2950,7 @@ void CheckSettingsWindowKeepsItsSize(Harness& h, const PanelRect& expected, cons
 #include "authored_fog_checks.h"
 #include "fog_integration_checks.h"
 #include "local_lights_checks.h"
+#include "light_walk_benchmark.h"
 #include "local_light_stabiliser_checks.h"
 #include "spell_light_checks.h"
 #include "client_light_stay_checks.h"
@@ -3147,6 +3149,7 @@ void CheckLogRefusesASecondWriter()
 #include "grass_wind_checks.h"
 #include "grass_doodad_checks.h"
 #include "grass_density_checks.h"
+#include "cpu_timing_checks.h"
 #include "snow_checks.h"
 #include "image_quality_checks.h"
 #include "surface_light_area_checks.h"
@@ -3381,6 +3384,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
         RUN_GROUP(CheckLocalLightInputs());
         RUN_GROUP(CheckLocalLightReachFollowsRegion());
         RUN_GROUP(CheckPointLightTableCapture());
+        RUN_GROUP(light_walk_benchmark::CheckLightWalkBenchmark());
         RUN_GROUP(CheckLightsFollowTheirObjects());
         RUN_GROUP(CheckInteriorInputsSurviveAnIncompleteWalk());
         RUN_GROUP(CheckHdrLocalLightColours());
@@ -3401,6 +3405,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
         RUN_GROUP(grass_wind_checks::CheckGrassWind());
         RUN_GROUP(grass_doodad_checks::CheckGrassDoodads());
         RUN_GROUP(grass_density_checks::CheckGrassDensity(outDir, FullPath(iniPath)));
+        RUN_GROUP(cpu_timing_checks::CheckCpuTiming());
         RUN_GROUP(snow_checks::CheckSnow());
         RUN_GROUP(CheckInteriorFogInputs());
         RUN_GROUP(water_contact_checks::CheckWaterContacts());
@@ -3509,6 +3514,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(grass_wind_checks::CheckGrassWind());
     RUN_GROUP(grass_doodad_checks::CheckGrassDoodads());
     RUN_GROUP(grass_density_checks::CheckGrassDensity(outDir, FullPath(iniPath)));
+    RUN_GROUP(cpu_timing_checks::CheckCpuTiming());
     RUN_GROUP(grass_wind_checks::CheckShadersOnTheDevice(h.dev));
     RUN_GROUP(grass_wind_checks::CheckMotionOnTheDevice(h.dev));
     RUN_GROUP(grass_wind_checks::CheckBendOnTheDevice(h.dev));

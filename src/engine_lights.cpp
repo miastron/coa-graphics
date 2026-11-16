@@ -1,6 +1,7 @@
 #include "engine_lights.h"
 
 #include "client_memory.h"
+#include "cpu_timing.h"
 
 #include <windows.h>
 
@@ -290,6 +291,7 @@ LocalPointLight CapturedLight(const NativePointLight& native, uintptr_t address)
 LocalLightCapture CapturePointLightsUnsafe(uintptr_t sceneSlot, const LocalLightCamera& camera,
                                            const PointLightUpload& upload, LocalLightInputs& out)
 {
+    const CpuScope timed(CpuSpan::LightTableWalk);
     const uintptr_t scene = Read<uintptr_t>(sceneSlot);
     if (!scene)
         return LocalLightCapture::Captured;
@@ -333,6 +335,7 @@ LocalLightCapture CapturePointLightsUnsafe(uintptr_t sceneSlot, const LocalLight
             address = native.next;
         }
     }
+    out.nodesWalked = nodeCount;
     const bool unchanged =
         Read<uintptr_t>(sceneSlot) == scene && Read<uintptr_t>(scene + kScenePointLightBuckets) == buckets;
     return unchanged ? LocalLightCapture::Captured : LocalLightCapture::TableChanged;
@@ -741,6 +744,7 @@ LocalLightCapture CaptureLightInputsFrom(const LightCaptureSources& sources, con
 bool CaptureLocalLightInputs(const LocalLightCamera& camera, bool withPointLights, const PointLightUpload& upload,
                              LocalLightInputs& out)
 {
+    const CpuScope timed(CpuSpan::LightWalk);
     out = {};
     static const bool supported = SupportedLayout();
     if (!supported)

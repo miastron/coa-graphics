@@ -55,7 +55,7 @@ file covers which module, so read only the file you need.
   the view the surface lights reach), `fullscreen_triangle` (the triangle every
   full-screen pass draws, its edges outside the viewport), `transparent_fog` (linear stock fog fitted to the
   volumetric fog for see-through models after the early composite), `overlay` (ImGui settings window: input chaining,
-  drawing at `Present`), `settings_panel` (its widgets), `config`, `log`, `status_log`, `texture_filtering` (forced
+  drawing at `Present`), `settings_panel` (its widgets), `config`, `log`, `status_log`, `cpu_timing` (per-frame CPU spans of the hooks), `texture_filtering` (forced
   anisotropic filtering of the game's textures); water: `water_data` (Forever presets, FFT tiles, foam masks),
   `water_classify` (liquid classes), `water_spectrum` and `water_fft` (GPU FFT waves), `water_contacts` (contact
   tracker, ring impulses at the client's ripple events), `water_ripples` (ripple map simulation),

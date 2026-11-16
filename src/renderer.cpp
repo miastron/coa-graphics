@@ -1,5 +1,6 @@
 #include "renderer.h"
 
+#include "cpu_timing.h"
 #include "d3d_util.h"
 #include "engine_shadows.h"
 #include "engine_terrain.h"
@@ -1417,6 +1418,16 @@ IDirect3DTexture9* Renderer::FilterWithHistory(IDirect3DDevice9* dev, IDirect3DT
     return m_history[write];
 }
 
+static void LogCpuTimes()
+{
+    if (!LogEnabled(LogLevel::Info))
+        return;
+    char cpuTimes[512] = {};
+    DescribeCpuTimes(GlobalCpuProfile(), cpuTimes, sizeof(cpuTimes));
+    if (cpuTimes[0])
+        VF_LOG_INFO("  cpu ms per frame (median, calls per frame): %s", cpuTimes);
+}
+
 void Renderer::LogFrameSummary(IDirect3DDevice9* dev, long long now, const FrameInputs& in, const Config& cfg,
                                const FogParams& fog, const AuthoredFog& authored, const D3DSURFACE_DESC& depthDesc,
                                const float* viewToWorld, const float* toLightInView, const float* sunPx,
@@ -1451,6 +1462,7 @@ void Renderer::LogFrameSummary(IDirect3DDevice9* dev, long long now, const Frame
     }
     if (passTimes[0])
         VF_LOG_INFO("  fog pass gpu ms (median): %s", passTimes);
+    LogCpuTimes();
     LogSurfaceLightCoverage();
     VF_LOG_INFO("  camera (%.2f %.2f %.2f) inverse-view origin (%.2f %.2f %.2f) target (%.2f %.2f %.2f) focus "
                 "(%.2f %.2f %.2f)",
@@ -1471,7 +1483,8 @@ void Renderer::LogFrameSummary(IDirect3DDevice9* dev, long long now, const Frame
         std::snprintf(localPoints, sizeof(localPoints), "%u", in.localLights.pointLightCount);
     char rejection[kCaptureRejectionText];
     DescribeCaptureRejection(in.localLights.capture, rejection, sizeof(rejection));
-    VF_LOG_INFO("  local points %s enabled %d%s; interior %d blend %.3f", localPoints, cfg.localLights, rejection,
+    VF_LOG_INFO("  local points %s enabled %d%s; %u table nodes walked, %u hidden; interior %d blend %.3f", localPoints,
+                cfg.localLights, rejection, in.localLights.nodesWalked, in.localLights.skippedHidden,
                 in.localLights.cameraInterior, in.localLights.interiorBlend);
     for (int i = 0; i < kFogLayers; ++i)
     {

@@ -2,10 +2,37 @@
 
 ## Phase 2. Measurement
 
-1. **CPU timers beside the GPU ones [R].** None exist, and several dropped items wait "unless a CPU profile asks".
-   Time the hooks (tree sway, unit and light walks, grass constants, grass copy draws) and log medians like the pass
-   timers. That also says whether hardware instancing of the grass copies pays (`SetStreamSourceFreq` already passes
-   through the wrapper).
+1. **CPU timers beside the GPU ones (built, played once).** Several dropped items wait "unless a CPU profile asks".
+   `cpu_timing` sums each span's calls per frame, keeps frames where it ran, and logs medians at `LogLevel=1` as `cpu
+   ms per frame (median, calls per frame)`: frame begin and end hooks, fog render, tree sway, unit walk, water
+   contacts, light walk, grass constants, grass chunk setup, grass hooks, the client's original grass draw and its copy
+   draws. The two draw spans are the time between hook entries, so the original draw is measured only on chunks that
+   have copies. Compare the two to see whether hardware instancing of the grass copies pays (`SetStreamSourceFreq`
+   already passes through the wrapper). Timing adds two clock reads per call, most on tree sway; read the first
+   numbers with that in mind. Harness: `cpu_timing_checks.h`, which does not time a game frame.
+   Owner's game, Elwynn Forest and Goldshire by day, 1920x1200, 23-38 fps, DXVK `d3d9.dll` in the folder, ms per frame
+   (median per minute): tree sway 0.8-1.4 over 1,000-1,700 calls in the forest, 0.15-0.35 in town; light walk 0.15 rising
+   to 0.65 (cause unread); fog render 0.3-0.6; grass hooks 0.1-0.2 over about 400 calls; grass copy draws 0.04-0.12 over
+   about 90, one minute 0.66 (original draws 0.10-0.29, that minute 1.01); frame begin and end under 0.01; unit walk
+   0.04. Our CPU work is 2-3 ms of a 27-43 ms frame; the fog GPU is 12-20 ms (march 7-15, surface lights 1.4-1.9, scene
+   copy 0.3-0.4). Instancing the grass copies could save 0.05-0.1 ms of submission: not worth it. The tree sway is the
+   one CPU cost worth a plan, which is Phase 7 item 4. Not seen: night, storms, a Reforged area, spells, water.
+   Light walk, second log (7 minutes, Goldshire and Elwynn, 21:17-21:25): the `light table` span is 97-99% of it
+   (0.25 to 0.53 ms). The walk visits 376 to 580 nodes, the client's whole table (the 64x64 grid of 20 yd cells covers
+   the map; 400 nodes for three minutes of moving), so about 1 us per node, far above a read and a range check. Each
+   non-hidden node is bounded (colour, share, cutoff with a square root) and copied before the view test, and every
+   in-view node is ranked with list shifts and a re-composed upload. Cost did not track the node count cleanly (400
+   nodes 0.45 ms, 561 nodes 0.44 ms); the cause of the climb from 0.15 ms is not proven.
+   Benchmark (`light_walk_benchmark.h`, 500 nodes, 780M, warm caches, us per walk and ns per node beyond an empty walk
+   of 5.2 us): hidden 27-55 (44-100), outside the view 144-249 (278-487), in view 182 (355), mixed 30% hidden, 40%
+   outside, 30% in view 120 (230); cold caches (64 MB flushed before each walk): hidden 67, in view 224, mixed 203.
+   Warm runs vary up to 2x between runs on this APU. Nodes cost 100-480 ns, not the game's 900: cold caches explain
+   only 1.3x of the rest. Cause of the per-node cost: `LinearChannel` calls `pow` (gamma 2.2) three times for the
+   uploaded colour and three more in `UnscaledShareOfUploadedColor`, for every node that is not hidden, whether or not
+   it reaches the view. The peak of the uploaded colour needs at most one `pow` (`pow` is monotonic; above a peak of 1
+   the peak channel stays the peak), and the full colour and share are needed only for nodes that enter the pool.
+   Next, if wanted: compute the cutoff from the peak, the colour and share after the view test and only for inserted
+   candidates. The result stays the same; `local_lights_checks.h` and the benchmark's classification checks guard it.
 2. **Pass timers in the harness (done).** `--scene performance` prints the pass timers the game logs. DXVK, 1920x1080,
    quality 2, street scene, ms: fog 3.4 (no lights) to 10.5 (flood8); march 1.2 to 7.1; temporal about 0.5; surface
    lights 0.58 with no light reaching, 0.6-0.75 with lights; composite 1.5-2.0. Owner's game, same night, 1920x1200:

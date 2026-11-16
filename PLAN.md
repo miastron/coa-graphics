@@ -61,8 +61,9 @@ Nothing new is built until the owner has played what is committed. Read `CoAGrap
 
 ## Phase 2. Measurement
 
-Details in [plans/performance.md](plans/performance.md). Open: CPU timers beside the GPU ones, and the surface pass at
-1.3-1.4 ms in the game against 0.6 in the harness.
+Details in [plans/performance.md](plans/performance.md). CPU timers are built and installed (uncommitted; they log at
+`LogLevel=1`); the first game log (Elwynn, by day) is in the plan. Open: the same at night, in a storm and in a Reforged
+area, and the surface pass at 1.4-1.9 ms in the game against 0.6-0.75 in the harness.
 
 ## Phase 3. Settings that transfer (agreed with the owner, 2026-11-10)
 

@@ -447,6 +447,7 @@ void CheckPointLightTableCapture()
               walked.pointLights[1].enabled == 1 && walked.pointLights[1].attenuation[2] == 0.03f &&
               walked.skippedDisabled == 0 && walked.skippedNonPoint == 0,
           "the point-light walk captures every enabled point light of a linked table with its address and inputs");
+    Check(walked.nodesWalked == 2, "the walk counts every node it visits");
 
     table->lights[0].enabled = 0;
     LocalLightInputs disabledWalk;
@@ -461,6 +462,8 @@ void CheckPointLightTableCapture()
                           nonPointWalk.pointLights[0].nativeId == reinterpret_cast<uintptr_t>(&table->lights[1]);
     Check(disabled && nonPoint,
           "a disabled or non-point node is skipped and counted, and the walk goes on to the lights behind it");
+    Check(disabledWalk.nodesWalked == 2 && nonPointWalk.nodesWalked == 2,
+          "skipped nodes still count as walked");
 
     LinkPointLightTable(*table);
     table->lights[1].previousLink = reinterpret_cast<uintptr_t>(&table->buckets[kLitBucket]);

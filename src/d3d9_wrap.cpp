@@ -1,6 +1,7 @@
 #include "d3d9_wrap.h"
 
 #include "client_ripple_sprites.h"
+#include "cpu_timing.h"
 #include "engine_snow.h"
 #include "grass_wind.h"
 #include "log.h"
@@ -1348,6 +1349,7 @@ HRESULT FogDevice::ResetUnchanged(D3DPRESENT_PARAMETERS* pp, const D3DPRESENT_PA
 
 bool FogDevice::Render(const FrameInputs& in, const Config& cfg, FogPass pass, const char** skip)
 {
+    const CpuScope timed(CpuSpan::FogRender);
     bool ok = FogActive() && m_renderer.Render(m_real, Depth(), in, cfg, pass);
     if (skip)
         *skip = FogActive() ? m_renderer.LastSkipReason() : "fog inactive";

@@ -1,6 +1,7 @@
 #include "engine_actors.h"
 
 #include "client_memory.h"
+#include "cpu_timing.h"
 #include "log.h"
 
 #include <windows.h>
@@ -565,6 +566,7 @@ bool NearbyUnitsSupported()
 
 bool CaptureNearbyUnits(const float centre[3], float range, NearbyUnitFrame& out)
 {
+    const CpuScope timed(CpuSpan::UnitWalk);
     out = {};
     uintptr_t manager = 0;
     if (!NearbyUnitsSupported() || !ValidCentre(centre) || !ReadObjectManager(manager))

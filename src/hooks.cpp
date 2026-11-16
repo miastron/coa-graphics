@@ -2,6 +2,7 @@
 
 #include "client_ripple_sprites.h"
 #include "config.h"
+#include "cpu_timing.h"
 #include "d3d9_wrap.h"
 #include "engine.h"
 #include "engine_environment.h"
@@ -614,6 +615,8 @@ void UpdateSnow()
 
 void OnFrameBegin()
 {
+    GlobalCpuProfile().Enable(LogEnabled(LogLevel::Info));
+    const CpuScope timed(CpuSpan::FrameBegin);
     GlobalFrameCopies().CountFrame();
     ReloadConfigAfterInterval();
     PublishSpellLights();
@@ -690,14 +693,21 @@ void LogTransparentFogStatsWhenDue()
     g_transparentFogStats = {};
 }
 
-void OnFrameEnd()
+void FinishFrame()
 {
+    const CpuScope timed(CpuSpan::FrameEnd);
     OnLiquidSurfaceEnd();
     LeaveTransparentFogWorld();
     RestorePushedStockFog();
     g_renderedLastFrame = g_renderedThisFrame;
     LogTransparentFogStatsWhenDue();
     LogFrameCopiesWhenDue();
+}
+
+void OnFrameEnd()
+{
+    FinishFrame();
+    GlobalCpuProfile().EndFrame();
 }
 
 void UseClientFogRangeInsteadOfPushed(FrameInputs& in)
@@ -742,6 +752,7 @@ bool GameWaterInputs(WaterInputs& water)
 
 void GameWaterContacts(const FrameInputs& in, WaterContactFrame& out)
 {
+    const CpuScope timed(CpuSpan::WaterContacts);
     engine::CaptureWaterContacts(in.camTarget, out);
 }
 
@@ -1536,6 +1547,7 @@ extern "C" void __cdecl vf_on_model_animate(void* instance)
 {
     if (g_treeWindFailed)
         return;
+    const int64_t begin = CpuSpanBegin();
     __try
     {
         float camera[3];
@@ -1544,6 +1556,7 @@ extern "C" void __cdecl vf_on_model_animate(void* instance)
         else
             engine::ReadCameraPosition(camera);
         GlobalTreeWind().Sway(instance, camera, GetTickCount());
+        CpuSpanEnd(CpuSpan::TreeSway, begin);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -1648,6 +1661,7 @@ extern "C" void __cdecl vf_on_grass_constants()
 {
     if (g_grassWindFailed)
         return;
+    const int64_t begin = CpuSpanBegin();
     __try
     {
         GrassInputs in = {};
@@ -1668,6 +1682,7 @@ extern "C" void __cdecl vf_on_grass_constants()
                                  : reinterpret_cast<float*>(engine::kDetailDoodadShaderConstants) +
                                        engine::kDetailDoodadFirstFreeRegister * 4;
         std::memcpy(destination, g_grassFrame.registers, sizeof(g_grassFrame.registers));
+        CpuSpanEnd(CpuSpan::GrassConstants, begin);
         if (++g_grassConstantFrames == 1)
             VF_LOG_INFO("grass wind: constants written to the first grass draw (%u shaders rewritten, %u failed)",
                         GlobalGrassWind().Shaders().Injected(), GlobalGrassWind().Shaders().Failed());
@@ -1685,6 +1700,7 @@ extern "C" void __cdecl vf_on_grass_setup(const float* world, int shaderIndex)
     g_grassChunkCopies = 0;
     if (g_grassWindFailed || !g_grassFrameReady || shaderIndex != 0)
         return;
+    const int64_t begin = CpuSpanBegin();
     __try
     {
         UploadGrassFrame();
@@ -1696,6 +1712,7 @@ extern "C" void __cdecl vf_on_grass_setup(const float* world, int shaderIndex)
             g_grassChunkCopies = GrassExtraCopies(g_grassDensity, GrassChunkDistance(world));
             g_grassCopiedChunks += g_grassChunkCopies ? 1u : 0u;
         }
+        CpuSpanEnd(CpuSpan::GrassChunkSetup, begin);
         if (++g_grassChunkUploads == 1)
             VF_LOG_INFO("grass wind: the wind grid and the nearby units reached the first grass chunk");
     }
@@ -1751,10 +1768,27 @@ extern "C" void __cdecl vf_on_grass_fill_after()
     }
 }
 
+int64_t g_grassDrawMark = 0;
+bool g_grassMarkIsOriginalDraw = false;
+
+void OpenGrassDraw(bool original)
+{
+    g_grassDrawMark = CpuSpanBegin();
+    g_grassMarkIsOriginalDraw = original;
+}
+
+void CloseGrassDraw()
+{
+    CpuSpanEnd(g_grassMarkIsOriginalDraw ? CpuSpan::GrassOriginalDraw : CpuSpan::GrassCopyDraws, g_grassDrawMark);
+    g_grassDrawMark = 0;
+}
+
 extern "C" int __cdecl vf_on_grass_draw(void* slot)
 {
+    g_grassDrawMark = 0;
     if (g_grassWindFailed)
         return 0;
+    const int64_t begin = CpuSpanBegin();
     __try
     {
         UploadGrassDoodadTable(slot);
@@ -1766,11 +1800,15 @@ extern "C" int __cdecl vf_on_grass_draw(void* slot)
                      static_cast<unsigned>(GetExceptionCode()));
         return 0;
     }
+    CpuSpanEnd(CpuSpan::GrassHooks, begin);
+    OpenGrassDraw(true);
     return static_cast<int>(g_grassChunkCopies);
 }
 
 extern "C" void __cdecl vf_on_grass_copy(int copy)
 {
+    CloseGrassDraw();
+    const int64_t begin = CpuSpanBegin();
     __try
     {
         const GrassCopyOffset offset = GrassCopyOffsetFor(g_grassDensity, static_cast<unsigned>(copy));
@@ -1780,6 +1818,7 @@ extern "C" void __cdecl vf_on_grass_copy(int copy)
             {window.inverseShare, window.inverseFade, 0.0f, 1.0f}};
         UploadGrassConstants(kGrassCopyRegister, &registers[0][0], kGrassCopyRegisterCount);
         g_grassCopyOffsetDirty = true;
+        CpuSpanEnd(CpuSpan::GrassHooks, begin);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -1787,13 +1826,17 @@ extern "C" void __cdecl vf_on_grass_copy(int copy)
         VF_LOG_ERROR("exception 0x%08X in the grass copy hook; the grass stops moving for this session",
                      static_cast<unsigned>(GetExceptionCode()));
     }
+    OpenGrassDraw(false);
 }
 
 extern "C" void __cdecl vf_on_grass_copies_end()
 {
+    CloseGrassDraw();
+    const int64_t begin = CpuSpanBegin();
     __try
     {
         ResetGrassCopyOffset();
+        CpuSpanEnd(CpuSpan::GrassHooks, begin);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {

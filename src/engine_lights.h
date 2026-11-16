@@ -102,6 +102,7 @@ struct LocalLightInputs
     uint32_t skippedDisabled = 0;
     uint32_t skippedNonPoint = 0;
     uint32_t skippedHidden = 0;
+    uint32_t nodesWalked = 0;
     float interiorBlend = 0.0f;
     bool cameraInterior = false;
     LocalLightCapture capture = LocalLightCapture::Captured;
