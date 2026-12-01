@@ -871,8 +871,7 @@ void AddSpellLight(FrameInputs& in, const Context& context, const Config& settin
 {
     LocalPointLight spell;
     PlaceLight(spell, context, kSpellLight);
-    const float extent = (kSpellReach - kSpellLightBaseReach) / kSpellLightReachPerExtent;
-    const float brightness = SpellLightPower(extent) * (settings.spellLights ? settings.spellLightIntensity : 0.0f);
+    const float brightness = settings.spellLights ? settings.spellLightIntensity : 0.0f;
     for (int channel = 0; channel < 3; ++channel)
         spell.color[channel] = kSpellColour[channel] * brightness;
     spell.attenuation[0] = 1.0f;

@@ -34,6 +34,7 @@ struct FrameInputs
     int mapId;
     LightParamsSelection lightParams;
     LocalLightInputs localLights;
+    WaterContactFrame shadowUnits;
 };
 
 constexpr int kSkyColorCount = 6;

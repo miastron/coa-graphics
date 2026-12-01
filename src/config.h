@@ -68,6 +68,11 @@ struct Config
     bool spellLightsInFog = true;
     float surfaceLights = 1.0f;
     float spellSurfaceLights = 0.6f;
+    bool spellLightShadows = false;
+    int spellShadowPixelSteps = 64;
+    int spellShadowSpacedTaps = 8;
+    bool spellGrassShadowMap = false;
+    float spellShadowFaintestLight = 1.0f / 256.0f;
     bool interiorAware = true;
     float interiorDensity = 0.15f;
     float interiorFarFog = 1.0f;

@@ -36,7 +36,8 @@ set(VF_INCLUDES ${SHADER_DIR}/vf_common.hlsli ${SHADER_DIR}/vf_integrate.hlsli
                 ${SHADER_DIR}/vf_density_variation.hlsli
                 ${SHADER_DIR}/vf_authored_noise.hlsli ${SHADER_DIR}/vf_composite.hlsli
                 ${SHADER_DIR}/vf_sample_split.hlsli
-                ${SHADER_DIR}/vf_sun_shadows.hlsli ${SHADER_DIR}/vf_terrain_shadows.hlsli)
+                ${SHADER_DIR}/vf_sun_shadows.hlsli ${SHADER_DIR}/vf_terrain_shadows.hlsli
+                ${SHADER_DIR}/vf_spell_shadows.hlsli ${SHADER_DIR}/vf_spell_grass_map.hlsli)
 set(VW_FFT_INCLUDES ${SHADER_DIR}/vw_fft_common.hlsli)
 set(VW_INCLUDES ${SHADER_DIR}/vf_common.hlsli ${SHADER_DIR}/vw_constants.hlsli ${SHADER_DIR}/vw_surface.hlsli
                 ${SHADER_DIR}/vw_optics.hlsli ${SHADER_DIR}/vw_reflection.hlsli)
@@ -134,6 +135,8 @@ vf_shader(ps_ray_shafts vf_ray_shafts.hlsl ps_3_0)
 vf_shader(ps_ray_composite vf_ray_composite.hlsl ps_3_0 /DSTEPS=16 /DLOCAL_LIGHTS=0)
 vf_shader(ps_probe vf_probe.hlsl ps_3_0)
 vf_shader(ps_surface_lights vf_surface_lights.hlsl ps_3_0)
+vf_shader(vs_spell_grass_caster vf_spell_grass_caster_vs.hlsl vs_3_0)
+vf_shader(ps_spell_grass_caster vf_spell_grass_caster_ps.hlsl ps_3_0)
 vf_shader(ps_depth_check vf_depth_check.hlsl ps_3_0)
 vf_shader(ps_grade vp_grade.hlsl ps_3_0)
 vf_shader(ps_sharpen vp_sharpen.hlsl ps_3_0)
@@ -176,7 +179,8 @@ set(COA_MODULE_SOURCES
     src/gpu_timing.cpp src/grass_density.cpp src/grass_doodads.cpp src/grass_wind.cpp src/ini_section.cpp
     src/light_on_screen.cpp src/local_light_stabiliser.cpp src/log.cpp src/noise_volume.cpp
     src/snow_cover.cpp src/snow_decals.cpp src/snow_footprints.cpp src/snow_shaders.cpp src/snow_surface.cpp
-    src/snow_trenches.cpp src/spell_lights.cpp src/status_log.cpp src/surface_light_area.cpp src/target_facing.cpp
+    src/snow_trenches.cpp src/spell_grass_shadow.cpp src/spell_lights.cpp src/spell_shadow_units.cpp
+    src/status_log.cpp src/surface_light_area.cpp src/target_facing.cpp
     src/terrain_shadows.cpp
     src/texture_filtering.cpp src/texture_tint.cpp src/transparent_fog.cpp src/tree_wind.cpp src/water_contacts.cpp
     src/water_data.cpp src/water_fft.cpp src/water_ripples.cpp src/water_spectrum.cpp src/water_visibility.cpp

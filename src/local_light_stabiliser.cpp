@@ -94,11 +94,13 @@ uint32_t LightSeatSet::Step(const LocalLightCamera& camera, const LocalPointLigh
     MatchCandidates(camera, candidates, candidateCount, AdvanceMatchClock(seconds));
     AdvanceWeights(dt);
     RemoveSpentEntries();
+    ReleaseSeatsOfLightsAbsentPastTheirBriefMiss();
     ReleaseSeatsBeyondTheSeatCount();
     FillFreeSlots();
     CancelEvictionsWithoutHeirs();
     m_sceneStarting = false;
     ChallengeWeakestSlot();
+    LogSpellsWaitingForASeat();
     return WriteOutput(output);
 }
 
@@ -236,6 +238,22 @@ uint32_t LightSeatSet::SeatedCount() const
     return seated;
 }
 
+void LightSeatSet::ReleaseSeatsOfLightsAbsentPastTheirBriefMiss()
+{
+    if (!SeatsOverFadingLights())
+        return;
+    for (uint32_t i = 0; i < m_count; ++i)
+    {
+        Entry& entry = m_entries[i];
+        if (!entry.slotted || entry.leaving || entry.present || entry.outOfView ||
+            entry.absentCaptures < kLocalLightBriefMissCaptures)
+            continue;
+        entry.evicted = true;
+        entry.leaving = true;
+        LogEvent(entry, "absent past its brief miss: seat freed, fading in a spare slot");
+    }
+}
+
 void LightSeatSet::ReleaseSeatsBeyondTheSeatCount()
 {
     for (uint32_t seated = SeatedCount(); seated > m_policy.seats; --seated)
@@ -287,6 +305,7 @@ void LightSeatSet::Slot(Entry& entry)
     entry.challengeCaptures = 0;
     entry.reportedAbsent = false;
     entry.shone = false;
+    entry.reportedWaiting = false;
     ++m_activity.admissions;
 }
 
@@ -483,6 +502,32 @@ uint32_t LightSeatSet::WriteOutput(LocalPointLight* output)
         output[i] = light;
     }
     return count;
+}
+
+void LightSeatSet::LogSpellsWaitingForASeat()
+{
+    if (m_policy.kind != LightSeatKind::Spells || !LogEnabled(LogLevel::Debug))
+        return;
+    const Entry* weakest = nullptr;
+    for (uint32_t i = 0; i < m_count; ++i)
+    {
+        const Entry& entry = m_entries[i];
+        if (entry.slotted && !entry.leaving && (!weakest || entry.smoothedPriority < weakest->smoothedPriority))
+            weakest = &entry;
+    }
+    const uint32_t seated = SeatedCount();
+    for (uint32_t i = 0; i < m_count; ++i)
+    {
+        Entry& entry = m_entries[i];
+        if (entry.slotted || !entry.present || entry.reportedWaiting)
+            continue;
+        entry.reportedWaiting = true;
+        if (m_log.Admit(m_seconds, "spell lights"))
+            VF_LOG_DEBUG("spell light %08X, capture %u at %.3f s: waiting for a seat: %u seated, rank %.5f, weakest "
+                         "%.5f",
+                         static_cast<unsigned>(entry.light.nativeId), m_frame, m_seconds, seated,
+                         entry.smoothedPriority, weakest ? weakest->smoothedPriority : 0.0);
+    }
 }
 
 void LightSeatSet::LogEvent(const Entry& entry, const char* event)

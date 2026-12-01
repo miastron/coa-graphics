@@ -12,7 +12,8 @@ Why, from reading both sources (`..\coa-graphics-similar projects\Lumenveil\engi
 - **Albedo chroma.** Ours multiplies by the full-colour albedo estimate (at most 0.5), so purple on green has almost
   nothing to reflect. Lumenveil keeps half the chroma (`lerp(luminance, albedo, 0.5)`).
 - **Falloff.** Ours is `1/(1 + a2 d^2)` with 1/64 left at its reach (3 yd plus three times the glow's half-diagonal, at
-  most 20): half gone at an eighth of the reach. Lumenveil's `1/(0.7 s + 0.03 s^2)`, `s^2 = d^2 + near^2`, to a reach of
+  most 16; since 2026-11-19 3 yd plus 4.62 times, at most 17, see [Size, seats and tints](../docs/spell-lights.md)):
+  half gone at an eighth of the reach. Lumenveil's `1/(0.7 s + 0.03 s^2)`, `s^2 = d^2 + near^2`, to a reach of
   6-24 yd with intensity up to 2.5: about 0.3 at 4 yd against 0.06 for ours at 8 yd reach.
 - **Strength.** `SpellLightIntensity` scales the surface light as well as the glow, so 0.41 left the ground 0.2 of it.
 - **Decode** (measured on the sheet): `DecodeLightColours=0` raises it 4 times at the median.
@@ -31,7 +32,8 @@ Steps (each a look change: harness image before and after, then the owner's eyes
 4. Albedo chroma kept in part, as Lumenveil does. Built for spells only (the owner's decision: lamps keep their look),
    then set to none after the owner's first look. Built, installed, committed (`f833105`).
 5. A floor under the facing on grass and other thin surfaces. Built, installed, committed (`f833105`).
-6. Shadows from the depth trace (6.2 item 2). Not started.
+6. Shadows from the depth trace (6.2 item 2). A built as `SpellLightShadows` (default 0), not installed or played;
+   see Shadows below.
 
 **Built 2026-11-12/13 (installed in `C:\Warcraft\WoW-Base`, surface look committed in `f833105`, spells-first superseded
 and never committed; harness checks pass, played once):**
@@ -100,6 +102,86 @@ own.
 In game, after an install on the owner's word: `CoAGraphics.log` at `LogLevel=2` in Goldshire for the lamp set's
 activity, spell seatings and replacements per minute (one line a minute), the too-small count and reaches, and pass
 times with `SpellLightSlots` 0 and 4 and `SpellLightsInFog` 0 and 1.
+
+## Shadows (step 6; discussed with the owner 2026-11-16, A built 2026-11-19)
+
+The owner wants shadows that also hold in a field of grass. Costs in the options below are the guesses made before
+building.
+
+**Built (harness only; `SpellLightShadows=1`, default 0).** `vf_spell_shadows.hlsli` in the surface pass (825 slots, 20
+temporaries): for the one spell with the most light at the character, 64 per-pixel steps from the surface toward the
+light, then 8 spaced taps that count a blocker only with no depth edge within 6 px; 1.5 yd clear round the light; a shadowed
+pixel keeps 15% of the light (the owner asked for darker after playing at 25%; 12% failed the blades-still-lit check). Checks in `tests/spell_shadow_checks.h`: a
+wall keeps 31% of the lift before it; a lone blade 1 yd from the ground keeps 30% and gives it all back when swayed one
+width aside; blades still take the spell's light (lift 0.048 to 0.024, above the check's floor).
+- **Per-pixel reach is in pixels, not yards.** 32 steps (the plan's guess) miss a blade 1 yd away in a 768x576 view
+  (1 yd is about 35 px there; more at 1080p), so the shipped trace is 64. A blade's shadow ends 64 px from it.
+- **Hatch lines (owner, in game).** The spaced taps first skipped thin blockers with `ThinSurface`, which misses a
+  blade's edge pixels, so far blade shadows became pairs of lines along the blade's edges (check: 237 stripe pixels
+  before, 0 after the depth-edge test).
+- **Cost** (1080p, 8 lamps, 4 spells, quality 2, surface pass added, median of 5 runs): DXVK 0.2-0.3 ms for a shield
+  (8 yd), 0.7-0.77 ms for a large spell at 16 yd (the cap is now 17 yd, not re-timed; 0.92-1.03 ms at the old 20 yd); native about half of that.
+  The sweep at 20 yd (DXVK, large spell, thicket): 0 / 16 / 32 / 64 steps cost 0.33 / 0.52 / 0.69 / 1.03 ms with 8 taps,
+  0.46 / 0.63 / 0.85 / 1.13 ms with 12; a shield 0.09-0.28 ms.
+- **Trace gate (2026-11-19, harness only).** The trace now skips pixels whose shadowed spell light is below 1/256
+  (`Config::spellShadowFaintestLight`, no INI key), the largest gate within 2 steps of 1/1024 in every checked view;
+  it saves only 0.05 ms (large spell, thicket, 0.87 to 0.82 ms over shadows off), 1/16 saves 0.32 ms but changes
+  pixels by up to 12 steps. The cost is in the bright pixels; table in
+  [docs/spell-lights.md](../docs/spell-lights.md).
+- **Next:** the owner's eyes in game; C if grass shadows still look wrong.
+- **Unit capsules (harness only, 2026-11-19).** "Just leg shadows" behind other characters (owner, in game): the
+  depth holds only a body's front surface, so the trace cannot see a solid torso. Up to 8 nearby units are now tested
+  as vertical capsules against the ray to the shadowed spell, ALU only; details and checks in
+  [docs/spell-lights.md](../docs/spell-lights.md). Not reproduced in the harness (a drawn box body already shadows
+  with the trace alone). Fed in game by `FrameInputs::shadowUnits` (harness only, 2026-11-19): a liquid-free twin of
+  the water contact walk, gathered only with shadows on and a spell slotted, 48 yd, 32 units, 8 used; see
+  [docs/spell-lights.md](../docs/spell-lights.md) Capsule feed. **Open:** the owner's eyes; whether the caster's own
+  capsule stays out when its glow sits off the body's axis.
+- **Grass shadow map, step 1 (harness only, 2026-11-19; `Config::spellGrassShadowMap`, no INI key).**
+  `spell_grass_shadow.cpp` draws caster triangles (a test export in step 1) into a paraboloid map of the lower
+  hemisphere centred on the shadowed spell (R32F distance / reach, own D24X8, 1024 default; cleared on a frame's first
+  `Begin`, `End` restores target, depth, viewport, states, shaders and two constant registers). The surface pass reads
+  it at s9 (`c107` light in view space, `c108` 1/reach, 0.09 yd bias, texel) with 4 point taps and multiplies the
+  trace by it; s9 is rebound to the noise volume after the draw. Checks (DXVK): a lone blade with 0 steps keeps 18% of
+  the lift and gives all back swayed; a blade 3 yd out (97 px, missed by the 64-step trace) keeps 18%; a 20 degree
+  slope 2 yd below a blade keeps 17% where flat ground's shadow ends at 1.45 yd; no stripes, blades still lit, no
+  shadow on the far side of the light, empty map byte-identical, wall unchanged. Cost (`--scene spell-shadow-cost`,
+  median of 5, DXVK, large spell, thicket): trace64 1.77 ms surface pass; map+8 at 1024 1.26 + 0.09 ms map (76% of the
+  pass, 50% of the cost added over shadows off), at 512 1.25 + 0.03 ms; a 0.25 yd patch of 19k caster vertices costs
+  0.30 ms at 1024, 0.05 ms at 512. Extra `Begin`/`End` pairs between scene draws: 0.018 ms each (DXVK), 0.004 ms
+  (native). In game the map would lag a frame. Step 2 (hooking the client's grass draws) is not built.
+
+- **A. Pixel-exact depth march (build first).** After Bend Studio's screen-space shadows (Days Gone, SIGGRAPH 2023,
+  source Apache-2.0: <https://www.bendstudio.com/blog/inside-bend-screen-space-shadows/>): test every pixel on the
+  line toward the light, so no blade is skipped and its shadow sways with it (the depth already holds the swayed
+  grass). Bend shares samples between pixels in a compute shader; ps_3_0 has to march per pixel: every pixel for the
+  last 24-32, then spaced taps to the light. In `vf_surface_lights.hlsl` (593 slots, 11 temporaries today), the
+  strongest spell light at each pixel only, a shadowed pixel keeping about 30% of the light, a setting
+  `SpellLightShadows`. Guess +0.5-1.5 ms with a pool over much of the screen. From Lumenveil's `vf_lamp_shadow.hlsli`:
+  the clear radius round the light, the caster's body left out, start offset, bias and thickness by view Z. Our own
+  trace to copy from is `ScreenSpaceSunVisibility` (`vf_sun_shadows.hlsli`). In view only; thickness is guessed.
+- **Sparse trace (the comparison, and the fallback).** About 8 taps, dense near the surface, guess +0.2-0.5 ms. A
+  blade blocks only where a tap lands on it, so grass shadows flicker as it sways; thin surfaces would have to be left
+  out as blockers, so no grass shadows. Still stops a spell behind a visible wall lighting the ground in front.
+- **B. Top-down caster map from the client's own renderer (later; large, can crash the client).** Spell lights sit
+  low (the owner's observation), so ground shadows are nearly a top-down problem: one straight-down map of the casters
+  around the player, cut a few yards above the ground so canopies do not count, marched as a height field, would
+  shadow every near spell light, casters outside the view too. `CShadowQuery::RenderCallback` `0x7BBC50` (wowdecomp
+  `ShadowQuery.cpp`) draws WMO groups and M2 batches, units too, into the target it is given with the projection
+  `data.m_matrices[band]`, the eye 2000 yd back along `CShadowCache::s_sunDir`: orthographic along one global
+  direction, no grass, no terrain ([docs/engine-lights-shadows.md](../docs/engine-lights-shadows.md)). Needs a
+  hand-built `CShadowCacheQueryData`, targets of our own, the global direction overridden for the call, the gather
+  (`GatherShadowCasters` `0x7BB9D0`, a walk over every entity and map object) paid a second time each frame, and the
+  spell's own caster left out. Read in the decomp only: no bytes verified, not checked at client shadow quality 0.
+- **C. Grass shadow copies (the owner's idea; only if A leaves grass wrong).** Re-issue a chunk's grass draw as the
+  density copies do, each blade laid flat away from the light; it sways with its blade for free. Open: grass draws
+  before the surface pass, so the copy darkens the scene directly (wrong by day) or writes a mask the pass reads;
+  slopes; a capped or fixed length (blades as tall as the light); one light only.
+- **Not pursued.** One direction for all shadows (they must point away from the light, whose position we have); cube
+  shadow maps (five or six caster redraws a light); reading the client's shadow maps as depth (with PCF they are
+  D24X8, compare-only under DXVK: `DetermineShadowState`, `d3d9_common_texture.cpp`).
+- **DXVK.** A and the sparse trace read raw depth from INTZ, which that function excludes from compare sampling; the
+  surface pass relies on it already.
 
 Open from the review of this work: hue wash at high `SpellSurfaceLights`; a few weak harness checks;
 `vfog_harness --filter spell` fails "a spell light lights the ground ... exactly as before" on HEAD too (filter order;

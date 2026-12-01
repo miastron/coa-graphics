@@ -12,8 +12,10 @@ using local_light_stabiliser_checks::Uploads;
 constexpr uint32_t kEmitterWords = 0x240 / 4;
 constexpr uint32_t kElementCount = 3;
 constexpr uint32_t kSpellElement = 2;
-constexpr uint32_t kModelWords = 0x30 / 4;
-constexpr uint32_t kSharedWords = 0x150 / 4;
+constexpr uint32_t kModelWords = 0x134 / 4;
+constexpr uint32_t kSharedWords = 0x154 / 4;
+constexpr uint32_t kSceneWords = 0x104 / 4;
+constexpr uint32_t kModelDataWords = 0xBC / 4;
 constexpr uint32_t kTrackWords = 4;
 constexpr uint32_t kSceneRenderWords = 0x60 / 4;
 constexpr uint32_t kBatchedFrameWords = 0x14 / 4;
@@ -53,6 +55,45 @@ constexpr float kSkinRadius = 1.5f;
 constexpr float kViewOrigin[3] = {100.0f, 200.0f, 300.0f};
 constexpr float kBoneOrigin[3] = {1.0f, 2.0f, 3.0f};
 constexpr uint32_t kOpaqueTealTexel = 0xFF0080FFu;
+constexpr float kAuthoredMin[3] = {-1.0f, -1.0f, 0.2f};
+constexpr float kAuthoredMax[3] = {1.0f, 1.0f, 2.2f};
+constexpr float kAuthoredCentreHeight = 1.2f;
+constexpr float kModelInView[3] = {4.0f, 5.0f, 6.0f};
+constexpr float kModelInWorld[3] = {50.0f, 60.0f, 70.0f};
+constexpr float kPlacedScale = 2.0f;
+constexpr float kUnionBelowAndBehind[3] = {-1.5f, -1.0f, -0.5f};
+constexpr float kUnionAboveAndAside[3] = {6.0f, 1.0f, 7.0f};
+constexpr float kAnchorTolerance = 0.05f;
+constexpr uintptr_t kLoggedShieldModel = 0x4AB10DC0;
+constexpr float kShieldFirstStrength = 2.51f;
+constexpr float kShieldFirstExtent = 0.02f;
+constexpr float kShieldColour[3] = {0.69f, 0.545f, 0.94f};
+constexpr float kDimGlowStrength = 0.18f;
+constexpr float kDimGlowExtent = 1.66f;
+constexpr float kDimGlowColour[3] = {0.8f, 0.8f, 0.8f};
+constexpr float kSettledShieldStrength = 1.2f;
+constexpr float kSettledShieldExtent = 3.5f;
+constexpr float kSpeckStrength = 0.1f;
+constexpr float kSpeckExtent = 0.2f;
+constexpr double kFirstCaptureSeconds = 300.0;
+constexpr float kLoggedSpellIntensity = 0.41f;
+constexpr float kFrostfireExtent = 2.64f;
+constexpr float kFrostfireStrength = 0.916f;
+constexpr float kFrostfireColour[3] = {0.826f, 0.446f, 0.268f};
+constexpr float kFrostfireReachBefore = 2.8f;
+constexpr float kFrostfireLeastReach = 3.9f;
+constexpr float kLoggedShieldExtent = 6.7f;
+constexpr float kFrostboltExtent = 4.7f;
+constexpr float kFrostboltStrength = 0.8f;
+constexpr float kFrostboltColour[3] = {0.35f, 0.6f, 1.0f};
+constexpr float kUnchangedTolerance = 1e-4f;
+constexpr float kReachInGlowRadii = 8.0f;
+constexpr float kShieldReachToday = 5.60796f;
+constexpr float kShieldUploadedToday[3] = {0.062172f, 0.037000f, 0.122746f};
+constexpr float kFrostboltReachToday = 5.33348f;
+constexpr float kFrostboltUploadedToday[3] = {0.011173f, 0.036572f, 0.112516f};
+constexpr uint32_t kPurpleTexel = 0xFFBD1CFFu;
+constexpr uint32_t kBlueTexel = 0xFF1C40FFu;
 
 struct FakeSpellScene
 {
@@ -66,8 +107,9 @@ struct FakeSpellScene
     std::vector<int16_t> alphas = {kFullAlpha, kHalfAlpha};
     std::vector<uint32_t> sceneRender = std::vector<uint32_t>(kSceneRenderWords);
     std::vector<uint32_t> batchedFrame = std::vector<uint32_t>(kBatchedFrameWords);
+    std::vector<uint32_t> worldSceneObject = std::vector<uint32_t>(kSceneWords);
+    std::vector<uint32_t> modelData = std::vector<uint32_t>(kModelDataWords);
     uint32_t indices[kElementCount] = {0, kSpellElement, 1};
-    uint32_t worldSceneObject = 0;
     uintptr_t worldSceneSlot = 0;
 
     FakeSpellScene()
@@ -104,11 +146,49 @@ struct FakeSpellScene
     void Name(const char* name)
     {
         std::memset(reinterpret_cast<unsigned char*>(shared.data()) + engine::kM2SharedFileName, 0,
-                    shared.size() * 4 - engine::kM2SharedFileName);
+                    engine::kM2SharedData - engine::kM2SharedFileName);
         std::memcpy(reinterpret_cast<unsigned char*>(shared.data()) + engine::kM2SharedFileName, name,
                     std::strlen(name));
     }
-    uintptr_t WorldScene() const { return reinterpret_cast<uintptr_t>(&worldSceneObject); }
+    static void PutTransform(std::vector<uint32_t>& words, uintptr_t offset, float scale, const float origin[3])
+    {
+        float matrix[16] = {};
+        for (int i = 0; i < 3; ++i)
+        {
+            matrix[i * 5] = scale;
+            matrix[12 + i] = origin[i];
+        }
+        matrix[15] = 1.0f;
+        std::memcpy(reinterpret_cast<unsigned char*>(words.data()) + offset, matrix, sizeof(matrix));
+    }
+    void Author(const float boundsMin[3], const float boundsMax[3])
+    {
+        Put(shared, engine::kM2SharedData, Address(modelData));
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            Put(modelData, engine::kM2DataBounds + axis * sizeof(float), boundsMin[axis]);
+            Put(modelData, engine::kM2DataBounds + (3 + axis) * sizeof(float), boundsMax[axis]);
+        }
+    }
+    void Attach(const float inView[3], const float viewOrigin[3])
+    {
+        Put(model, engine::kM2ModelAttachParent, Address(elements));
+        PutTransform(model, engine::kM2ModelViewTransform, 1.0f, inView);
+        PutTransform(worldSceneObject, engine::kM2SceneInverseView, 1.0f, viewOrigin);
+    }
+    void Place(float scale, const float origin[3])
+    {
+        PutTransform(model, engine::kM2ModelWorldTransform, scale, origin);
+    }
+    void Spread(const float boundsMin[3], const float boundsMax[3])
+    {
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            Put(emitter, engine::kEmitterWorldBounds + axis * sizeof(float), boundsMin[axis]);
+            Put(emitter, engine::kEmitterWorldBounds + (3 + axis) * sizeof(float), boundsMax[axis]);
+        }
+    }
+    uintptr_t WorldScene() const { return Address(worldSceneObject); }
     uintptr_t WorldSceneSlot() const { return reinterpret_cast<uintptr_t>(&worldSceneSlot); }
     uintptr_t Emitter() const { return Address(emitter); }
     uintptr_t Element() const { return Address(elements) + kSpellElement * engine::kM2ElementSize; }
@@ -257,17 +337,17 @@ void CheckSpellLightCollector()
     lights.Publish();
     LocalPointLight light;
     const bool lit = lights.Light(0, 1.0f, light);
-    const float power = SpellLightPower(std::sqrt(5.0f));
     Check(beforePublish == 0 && lights.Count() == 1 && lit && GlowNear(light.position[0], 1.0f) &&
-              GlowNear(light.position[2], kFrontDepth) && GlowNear(light.color[0], 0.5f * power) &&
-              GlowNear(light.color[2], 0.5f * power) && light.nativeId == 1 &&
+              GlowNear(light.position[2], kFrontDepth) && GlowNear(light.color[0], 0.5f) &&
+              GlowNear(light.color[2], 0.5f) && GlowNear(light.linearWeight, 1.0f) && light.nativeId == 1 &&
               light.source == LocalLightSource::Spell,
           "the emitters of one spell model become one light at the centre of their bounds, in their "
-          "strength-weighted colour at the power of their size, published at the next frame");
+          "strength-weighted colour weighed in linear light by their strength, published at the next frame");
 
     LocalPointLight brighter;
     LocalPointLight off;
-    Check(lights.Light(0, 2.0f, brighter) && GlowNear(brighter.color[0], power) && !lights.Light(0, 0.0f, off),
+    Check(lights.Light(0, 2.0f, brighter) && GlowNear(brighter.color[0], 1.0f) &&
+              GlowNear(brighter.linearWeight, 1.0f) && !lights.Light(0, 0.0f, off),
           "SpellLightIntensity scales the light, and 0 makes none");
 
     SpellLightCollector point;
@@ -278,19 +358,17 @@ void CheckSpellLightCollector()
     LocalPointLight wide;
     point.Light(0, 1.0f, pinpoint);
     point.Light(1, 1.0f, wide);
-    const float smallReach = engine::PointLightCutoff(pinpoint.color, pinpoint.attenuation);
-    const float largeReach = engine::PointLightCutoff(wide.color, wide.attenuation);
-    const float dimmedBaseReach =
-        kSpellLightBaseReach *
-        std::sqrt((kSpellLightSmallestPower / kLocalPointLightContributionCutoff - 1.0f) /
-                  (1.0f / kLocalPointLightContributionCutoff - 1.0f));
+    const float smallReach = engine::PointLightCutoffForPeak(pinpoint.color[0] * pinpoint.linearWeight,
+                                                             pinpoint.attenuation, 1.0f);
+    const float largeReach =
+        engine::PointLightCutoffForPeak(wide.color[0] * wide.linearWeight, wide.attenuation, 1.0f);
     std::printf("     spell light reach: point %.2f yd at %.2f, 10 yd glow %.2f yd at %.2f\n", smallReach,
-                pinpoint.color[0], largeReach, wide.color[0]);
-    Check(std::fabs(smallReach - dimmedBaseReach) < 0.01f && GlowNear(pinpoint.color[0], kSpellLightSmallestPower) &&
-              std::fabs(largeReach - kSpellLightMaxReach) < 0.01f && GlowNear(wide.color[0], 1.0f) &&
-              GlowNear(SpellLightPower(0.5f * kSpellGlowFullPowerExtent), 0.5f + 0.5f * kSpellLightSmallestPower),
-          "a spell light falls off over 3 yd plus three times its glow's extent, at most 20 yd; a point glow "
-          "shines at half power, a glow of 3 yd or more at full power, and strength beyond 1 does not brighten it");
+                pinpoint.linearWeight, largeReach, wide.linearWeight);
+    Check(std::fabs(smallReach - kSpellLightBaseReach) < 0.01f && GlowNear(pinpoint.color[0], 1.0f) &&
+              GlowNear(pinpoint.linearWeight, 1.0f) && std::fabs(largeReach - kSpellLightMaxReach) < 0.01f &&
+              GlowNear(wide.color[0], 1.0f) && GlowNear(wide.linearWeight, 1.0f),
+          "a spell light falls off over 3 yd plus eight of its glow's radii, at most 17 yd; its size sets only its "
+          "reach, so a point glow shines at the power of a large one, and strength beyond 1 does not brighten it");
 
     point.Publish();
     SpellLightCollector crowded;
@@ -346,17 +424,17 @@ void CheckSpellLightsLeadTheirTrail()
     const float headReach = kSpellLightBaseReach + kSpellLightReachPerExtent * kTrailHalfWidth * std::sqrt(3.0f);
     std::printf("     10 yd trail: missile light at x %.2f reaching %.2f yd at %.2f, drifting at x %.2f reaching "
                 "%.2f yd at %.2f\n",
-                missile.position[0], FalloffReach(missile), missile.color[0], drifting.position[0],
-                FalloffReach(drifting), drifting.color[0]);
+                missile.position[0], FalloffReach(missile), missile.linearWeight, drifting.position[0],
+                FalloffReach(drifting), drifting.linearWeight);
     Check(GlowNear(missile.position[0], kTrailLength - kTrailHalfWidth + kMissileStep) &&
               GlowNear(missile.position[1], 0.0f) && GlowNear(missile.position[2], kFrontDepth) &&
               GlowNear(drifting.position[0], trailCentre) && GlowNear(centred.position[0], trailCentre),
           "the light of a spell flying at 30 yd/s sits at its emitter, one frame's travel ahead, not at the centre "
           "of the trail behind it; a drifting or unanchored glow keeps the centre of its bounds");
     Check(std::fabs(FalloffReach(missile) - headReach) < 0.01f &&
-              FalloffReach(drifting) > 3.0f * FalloffReach(missile) && missile.color[0] < drifting.color[0],
-          "a flying spell's trail neither widens nor brightens its light: the reach and power follow the glow "
-          "around the emitter");
+              FalloffReach(drifting) > 2.0f * FalloffReach(missile) && missile.linearWeight == drifting.linearWeight,
+          "a flying spell's trail does not widen its light: the reach follows the glow around the emitter, and the "
+          "power is its strength's alone");
 
     SpellGlow aside = TrailBehind(1, kMissileStep);
     aside.origin[0] = 0.5f * kTrailLength;
@@ -690,9 +768,8 @@ void CheckTintedSpellLights()
     LocalPointLight blue;
     LocalPointLight kept;
     const bool lit = lights.Light(0, 1.0f, blue) && lights.Light(1, 1.0f, kept);
-    const float power = SpellLightPower(std::sqrt(2.0f));
-    Check(lit && TintNear(blue.color, 0.0f, 0.25f * power, power) && TintNear(kept.color, power, power, power) &&
-              g_tintReads == 2,
+    Check(lit && TintNear(blue.color, 0.0f, 0.25f, 1.0f) && TintNear(kept.color, 1.0f, 1.0f, 1.0f) &&
+              GlowNear(blue.linearWeight, 1.0f) && GlowNear(kept.linearWeight, 1.0f) && g_tintReads == 2,
           "a white glow takes its texture's tint, a texture without one keeps the track colour, and each texture is "
           "read once");
 
@@ -920,6 +997,60 @@ void CheckTextureTintOnTheDevice(IDirect3DDevice9* dev)
           "is refused");
 }
 
+bool PaintTexture(IDirect3DTexture9* texture, uint32_t texel)
+{
+    D3DLOCKED_RECT locked;
+    if (!texture || FAILED(texture->LockRect(0, &locked, nullptr, 0)))
+        return false;
+    for (int y = 0; y < 4; ++y)
+    {
+        auto* row = reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(locked.pBits) + y * locked.Pitch);
+        for (int x = 0; x < 4; ++x)
+            row[x] = texel;
+    }
+    texture->UnlockRect(0);
+    return true;
+}
+
+LocalPointLight TintedLight(SpellLightCollector& lights, IDirect3DTexture9* texture)
+{
+    SpellGlow white = GlowAt(1, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+    white.color[1] = 1.0f;
+    white.texture = reinterpret_cast<uintptr_t>(texture);
+    white.textureAlphaWeighted = true;
+    lights.Add(white);
+    lights.Publish();
+    LocalPointLight light;
+    lights.Light(0, 1.0f, light);
+    return light;
+}
+
+void CheckARecreatedTextureForgetsItsTint(IDirect3DDevice9* dev)
+{
+    IDirect3DTexture9* texture = nullptr;
+    const bool created =
+        dev && SUCCEEDED(dev->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr));
+    SpellLightCollector lights;
+    lights.UseTextureTints(&engine::TextureTint);
+    const bool purplePainted = created && PaintTexture(texture, kPurpleTexel);
+    engine::RememberDeviceTexture(texture);
+    const LocalPointLight purple = TintedLight(lights, texture);
+    const bool bluePainted = created && PaintTexture(texture, kBlueTexel);
+    const LocalPointLight stillPurple = TintedLight(lights, texture);
+    engine::RememberDeviceTexture(texture);
+    const LocalPointLight blue = TintedLight(lights, texture);
+    if (texture)
+        texture->Release();
+    std::printf("     texture re-created at one address: tint %.2f %.2f %.2f, %.2f %.2f %.2f before the client "
+                "creates it again, %.2f %.2f %.2f after\n",
+                purple.color[0], purple.color[1], purple.color[2], stillPurple.color[0], stillPurple.color[1],
+                stillPurple.color[2], blue.color[0], blue.color[1], blue.color[2]);
+    Check(purplePainted && bluePainted && TintNear(purple.color, 0.74f, 0.11f, 1.0f) &&
+              TintNear(stillPurple.color, 0.74f, 0.11f, 1.0f) && TintNear(blue.color, 0.11f, 0.25f, 1.0f),
+          "a texture's tint is read once per texture the device creates: a texture the client creates again at "
+          "the address of one it freed is read again, not given the freed texture's tint");
+}
+
 LocalPointLight UploadedLight(const LocalPointLight& light, const Config& cfg)
 {
     LocalLightInputs inputs;
@@ -989,10 +1120,259 @@ void CheckSpellLightsIgnoreTheLampSettings()
           "their glow in the fog and leaves their light on surfaces as it was");
 }
 
+void SpreadAround(FakeSpellScene& scene, const float anchor[3])
+{
+    float low[3];
+    float high[3];
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        low[axis] = anchor[axis] + kUnionBelowAndBehind[axis];
+        high[axis] = anchor[axis] + kUnionAboveAndAside[axis];
+    }
+    scene.Spread(low, high);
+}
+
+bool LightOfScene(const FakeSpellScene& scene, LocalPointLight& light)
+{
+    SpellGlow glow;
+    if (!Reads(scene, glow))
+        return false;
+    SpellLightCollector lights;
+    lights.Add(glow);
+    lights.Publish();
+    return lights.Light(0, 1.0f, light);
+}
+
+float YardsBetween(const float a[3], const float b[3])
+{
+    float squared = 0.0f;
+    for (int axis = 0; axis < 3; ++axis)
+        squared += (a[axis] - b[axis]) * (a[axis] - b[axis]);
+    return std::sqrt(squared);
+}
+
+void CheckSpellLightsSitAtTheAuthoredCentre()
+{
+    FakeSpellScene attached;
+    attached.Author(kAuthoredMin, kAuthoredMax);
+    attached.Attach(kModelInView, kViewOrigin);
+    float attachedCentre[3];
+    for (int axis = 0; axis < 3; ++axis)
+        attachedCentre[axis] = kViewOrigin[axis] + kModelInView[axis] + (axis == 2 ? kAuthoredCentreHeight : 0.0f);
+    SpreadAround(attached, attachedCentre);
+    LocalPointLight onTheCharacter;
+    const bool attachedLit = LightOfScene(attached, onTheCharacter);
+    std::printf("     attached spell model: light at %.2f %.2f %.2f, authored centre %.2f %.2f %.2f\n",
+                onTheCharacter.position[0], onTheCharacter.position[1], onTheCharacter.position[2], attachedCentre[0],
+                attachedCentre[1], attachedCentre[2]);
+    Check(attachedLit && YardsBetween(onTheCharacter.position, attachedCentre) <= kAnchorTolerance,
+          "a spell model attached to a unit lights from its authored bounds centre carried through its matrix and "
+          "the inverse view, not from the centre of its particles' 7.5 yd bounds skewed up and to one side");
+
+    FakeSpellScene placed;
+    placed.Author(kAuthoredMin, kAuthoredMax);
+    placed.Attach(kModelInView, kViewOrigin);
+    FakeSpellScene::Put(placed.model, engine::kM2ModelAttachParent, uintptr_t{0});
+    placed.Place(kPlacedScale, kModelInWorld);
+    float placedCentre[3];
+    for (int axis = 0; axis < 3; ++axis)
+        placedCentre[axis] = kModelInWorld[axis] + (axis == 2 ? kPlacedScale * kAuthoredCentreHeight : 0.0f);
+    SpreadAround(placed, placedCentre);
+    LocalPointLight inTheWorld;
+    const bool placedLit = LightOfScene(placed, inTheWorld);
+    std::printf("     placed spell model: light at %.2f %.2f %.2f, authored centre %.2f %.2f %.2f\n",
+                inTheWorld.position[0], inTheWorld.position[1], inTheWorld.position[2], placedCentre[0],
+                placedCentre[1], placedCentre[2]);
+    Check(placedLit && YardsBetween(inTheWorld.position, placedCentre) <= kAnchorTolerance,
+          "a spell model attached to nothing lights from its authored bounds centre carried through its world "
+          "transform");
+
+    void* reserved = VirtualAlloc(nullptr, 0x10000, MEM_RESERVE, PAGE_NOACCESS);
+    FakeSpellScene unread;
+    unread.Author(kAuthoredMin, kAuthoredMax);
+    unread.Attach(kModelInView, kViewOrigin);
+    FakeSpellScene::Put(unread.shared, engine::kM2SharedData, reinterpret_cast<uintptr_t>(reserved));
+    SpreadAround(unread, attachedCentre);
+    LocalPointLight atTheUnion;
+    const bool unreadLit = LightOfScene(unread, atTheUnion);
+    if (reserved)
+        VirtualFree(reserved, 0, MEM_RELEASE);
+    float unionCentre[3];
+    for (int axis = 0; axis < 3; ++axis)
+        unionCentre[axis] = attachedCentre[axis] + 0.5f * (kUnionBelowAndBehind[axis] + kUnionAboveAndAside[axis]);
+    std::printf("     spell model with unreadable bounds: light at %.2f %.2f %.2f, union centre %.2f %.2f %.2f\n",
+                atTheUnion.position[0], atTheUnion.position[1], atTheUnion.position[2], unionCentre[0],
+                unionCentre[1], unionCentre[2]);
+    Check(reserved && unreadLit && YardsBetween(atTheUnion.position, unionCentre) <= kAnchorTolerance,
+          "a spell model whose authored bounds cannot be read still glows, from the centre of its particles' "
+          "bounds");
+}
+
+SpellGlow GlowOfExtent(uintptr_t model, float extent, const float colour[3], float strength)
+{
+    SpellGlow glow;
+    glow.model = model;
+    const float half = extent / std::sqrt(3.0f);
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const float centre = axis == 2 ? kFrontDepth : 0.0f;
+        glow.boundsMin[axis] = centre - half;
+        glow.boundsMax[axis] = centre + half;
+        glow.color[axis] = colour[axis];
+    }
+    glow.strength = strength;
+    return glow;
+}
+
+PointLightUpload ShippedSpellUpload()
+{
+    PointLightUpload upload;
+    upload.linear = true;
+    upload.spellIntensity = Config{}.spellLightIntensity;
+    return upload;
+}
+
+struct SpellVerdict
+{
+    uint32_t added = 0;
+    float reach = 0.0f;
+    LocalLightInputs inputs;
+};
+
+SpellVerdict VerdictOn(const SpellGlow& glow)
+{
+    const PointLightUpload upload = ShippedSpellUpload();
+    SpellLightCollector lights;
+    lights.Add(glow);
+    lights.Publish();
+    SpellVerdict verdict;
+    LocalPointLight light;
+    if (lights.Light(0, upload.spellIntensity, light))
+        verdict.reach = engine::SpellLightReachAtUnitIntensity(light, upload);
+    verdict.added = engine::AddSpellLights(verdict.inputs, lights, ForwardCamera(), upload);
+    return verdict;
+}
+
+void CheckDimSpellGlowsLightFromTheirFirstFrame()
+{
+    SpellVerdict shield =
+        VerdictOn(GlowOfExtent(kLoggedShieldModel, kShieldFirstExtent, kShieldColour, kShieldFirstStrength));
+    LocalLightStabiliser stabiliser;
+    LocalLightInputs empty;
+    StepFrame(stabiliser, ForwardCamera(), kFirstCaptureSeconds, empty);
+    StepFrame(stabiliser, ForwardCamera(), kFirstCaptureSeconds + kStabiliserFrameSeconds, shield.inputs);
+    const bool uploaded = Uploads(shield.inputs, kLoggedShieldModel);
+    std::printf("     the logged shield's first frame (strength %.2f, extent %.2f yd): reach at intensity 1 %.2f yd, "
+                "selected %u, uploaded %d\n",
+                kShieldFirstStrength, kShieldFirstExtent, shield.reach, shield.added, uploaded);
+    Check(shield.added == 1 && uploaded,
+          "the logged shield's first frame, a pinpoint glow at strength 2.51, is selected and uploaded at its first "
+          "capture");
+
+    const SpellVerdict dim = VerdictOn(GlowOfExtent(1, kDimGlowExtent, kDimGlowColour, kDimGlowStrength));
+    std::printf("     dim glow (strength %.2f, extent %.2f yd, colour %.2f): reach at intensity 1 %.2f yd, selected "
+                "%u\n",
+                kDimGlowStrength, kDimGlowExtent, kDimGlowColour[0], dim.reach, dim.added);
+    Check(dim.added == 1, "a dim spell glow of strength 0.18 and 1.66 yd in colour 0.8 is selected: its strength and "
+                          "size weigh its light in linear light, after the colour's gamma decode");
+
+    const SpellVerdict settled =
+        VerdictOn(GlowOfExtent(2, kSettledShieldExtent, kShieldColour, kSettledShieldStrength));
+    const PointLightUpload upload = ShippedSpellUpload();
+    float captured[3];
+    for (int channel = 0; channel < 3; ++channel)
+        captured[channel] = kShieldColour[channel] * upload.spellIntensity;
+    float expected[3];
+    engine::UploadedPointLightColor(captured, engine::SourceUpload(upload, LocalLightSource::Spell), expected);
+    const float* uploadedColour = settled.inputs.pointLights[0].uploadedColor;
+    bool sameColour = settled.added == 1;
+    for (int channel = 0; channel < 3; ++channel)
+        sameColour = sameColour && std::fabs(uploadedColour[channel] - expected[channel]) <= 1e-6f * expected[channel];
+    const SpellVerdict speck = VerdictOn(GlowOfExtent(3, kSpeckExtent, kDimGlowColour, kSpeckStrength));
+    std::printf("     settled shield uploaded %.5f %.5f %.5f (expected %.5f %.5f %.5f); speck reach %.2f yd, selected "
+                "%u\n",
+                uploadedColour[0], uploadedColour[1], uploadedColour[2], expected[0], expected[1], expected[2],
+                speck.reach, speck.added);
+    Check(sameColour && speck.added == 0 && speck.inputs.skippedSmallSpells == 1,
+          "a settled spell (strength over 1, 3 yd or more) uploads the decoded colour it did before, and a speck of "
+          "strength 0.1 and 0.2 yd is still too small for a spell slot");
+}
+
+struct LoggedSpellLight
+{
+    float reach = 0.0f;
+    float uploaded[3] = {};
+    float attenuation = 0.0f;
+    float linearWeight = 0.0f;
+};
+
+LoggedSpellLight AtTheLoggedIntensity(const SpellGlow& glow)
+{
+    PointLightUpload upload = ShippedSpellUpload();
+    upload.spellIntensity = kLoggedSpellIntensity;
+    SpellLightCollector lights;
+    lights.Add(glow);
+    lights.Publish();
+    LocalLightInputs inputs;
+    engine::AddSpellLights(inputs, lights, ForwardCamera(), upload);
+    LoggedSpellLight logged;
+    if (inputs.spellCandidateCount == 0)
+        return logged;
+    const LocalPointLight& light = inputs.spellCandidates[0];
+    logged.reach = light.cutoff;
+    std::memcpy(logged.uploaded, light.uploadedColor, sizeof(logged.uploaded));
+    logged.attenuation = light.attenuation[2];
+    logged.linearWeight = light.linearWeight;
+    return logged;
+}
+
+bool SameLoggedLight(const LoggedSpellLight& light, float reach, const float uploaded[3])
+{
+    bool same = std::fabs(light.reach - reach) <= kUnchangedTolerance;
+    for (int channel = 0; channel < 3; ++channel)
+        same = same && std::fabs(light.uploaded[channel] - uploaded[channel]) <= kUnchangedTolerance;
+    return same;
+}
+
+void PrintLoggedLight(const char* name, const LoggedSpellLight& light)
+{
+    std::printf("     %s at SpellLightIntensity 0.41: reach %.5f yd, uploaded %.6f %.6f %.6f, weight %.4f\n", name,
+                light.reach, light.uploaded[0], light.uploaded[1], light.uploaded[2], light.linearWeight);
+}
+
+void CheckSpellLightReachFollowsTheGlowsSize()
+{
+    const LoggedSpellLight frostfire =
+        AtTheLoggedIntensity(GlowOfExtent(1, kFrostfireExtent, kFrostfireColour, kFrostfireStrength));
+    const LoggedSpellLight shield =
+        AtTheLoggedIntensity(GlowOfExtent(2, kLoggedShieldExtent, kShieldColour, kSettledShieldStrength));
+    const LoggedSpellLight frostbolt =
+        AtTheLoggedIntensity(GlowOfExtent(3, kFrostboltExtent, kFrostboltColour, kFrostboltStrength));
+    PrintLoggedLight("logged Frostfire Bolt", frostfire);
+    PrintLoggedLight("settled shield", shield);
+    PrintLoggedLight("Frostbolt", frostbolt);
+    const float glowReach = std::min(
+        kSpellLightBaseReach + kReachInGlowRadii / std::sqrt(3.0f) * kFrostfireExtent, kSpellLightMaxReach);
+    Check(frostfire.reach >= kFrostfireLeastReach && frostfire.reach > kFrostfireReachBefore &&
+              GlowNear(frostfire.linearWeight, kFrostfireStrength) &&
+              std::fabs(FalloffReach(LightOf(GlowOfExtent(1, kFrostfireExtent, kFrostfireColour,
+                                                          kFrostfireStrength))) -
+                        glowReach) < 0.01f,
+          "the logged Frostfire Bolt (2.64 yd, strength 0.916) falls off over 3 yd plus 8 of its glow's radii and "
+          "is weighed by its strength alone, so it reaches 3.9 yd or more at SpellLightIntensity 0.41 (2.8 before)");
+    Check(SameLoggedLight(shield, kShieldReachToday, kShieldUploadedToday) &&
+              SameLoggedLight(frostbolt, kFrostboltReachToday, kFrostboltUploadedToday),
+          "the settled shield (6.7 yd) and a Frostbolt (4.7 yd) upload the colour and reach they did before, within "
+          "1e-4");
+}
+
 void CheckSpellLights()
 {
     CheckSpellGlowReading();
     CheckSpellLightCollector();
+    CheckSpellLightsSitAtTheAuthoredCentre();
+    CheckDimSpellGlowsLightFromTheirFirstFrame();
+    CheckSpellLightReachFollowsTheGlowsSize();
     CheckSpellLightsLeadTheirTrail();
     CheckSpellLightsIgnoreTheLampSettings();
     CheckSpellLightsJoinTheCapture();

@@ -21,7 +21,7 @@ textures.
 | [fog-rendering.md](fog-rendering.md) | March, temporal filter, upsampling, shafts, terrain shadows, composite, see-through | `renderer`, `fog_model`, `transparent_fog`, `vf_*` |
 | [lights.md](lights.md) | Point-light capture and the eight slots | `engine_lights`, `local_light_stabiliser` |
 | [surface-lights.md](surface-lights.md) | Lights on the ground and models | `surface_light_area`, `vf_surface_lights` |
-| [spell-lights.md](spell-lights.md) | Spell lights, their slots and surface light | `spell_lights` |
+| [spell-lights.md](spell-lights.md) | Spell lights, their slots and surface light | `spell_lights`, `spell_shadow_units` |
 | [god-rays.md](god-rays.md) | God rays: mask, shafts, own character, blur | `vf_ray_*` |
 | [image-quality.md](image-quality.md) | Glow, grading, SMAA, sharpening, bloom | `forever_look`, `grading_renderer`, `image_*`, `vp_*` |
 | [water.md](water.md) | Water shading, FFT, ripples, Forever water data | `water_*`, `vw_*` |

@@ -195,6 +195,8 @@ float ThinSurface(float2 pixel, float centreDepth)
     return saturate(behind / (kThinSurfaceDepthStep * centreDepth));
 }
 
+#include "vf_spell_shadows.hlsli"
+
 float Facing(float3 normal, float3 direction)
 {
     return saturate((dot(normal, direction) + kFacingWrap) / (1 + kFacingWrap));
@@ -253,6 +255,14 @@ float3 SpellLightOnSurface(int index, float3 position, float3 normal, float thin
 float Brightest(float3 colour)
 {
     return max(colour.r, max(colour.g, colour.b));
+}
+
+float3 ShadowedSpellLight(int index, float2 pixel, float3 position, float3 spellLight)
+{
+    [branch] if (index != ShadowedSpellSlot() || Brightest(spellLight) <= FaintestShadowedSpellLight())
+        return spellLight;
+    float lit = SpellShadow(pixel, position, LocalLightParameter(index * 3).xyz);
+    return spellLight * lerp(SpellShadowKeptLight(), 1, lit);
 }
 
 float3 SkyLight(float3 normal, float clientShadowShade)
@@ -323,7 +333,9 @@ float4 main(float2 pixelIndex : VPOS) : COLOR0
     {
         float4 shape = SurfaceLightShape(index);
         [branch] if (LitBySpell(shape))
-            spellLight += SpellLightOnSurface(index, position, normal, thin, SpellHalfLightDistance(shape));
+            spellLight += ShadowedSpellLight(
+                index, pixel, position,
+                SpellLightOnSurface(index, position, normal, thin, SpellHalfLightDistance(shape)));
         else
             lampLight += PointLightOnSurface(index, position, normal);
     }

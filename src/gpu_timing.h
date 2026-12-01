@@ -21,6 +21,7 @@ struct FogPassTimes
     GpuTime sceneCopy;
     GpuTime surfaceLights;
     GpuTime composite;
+    GpuTime grassMap;
 };
 
 using QueryCreator = std::function<HRESULT(IDirect3DDevice9*, D3DQUERYTYPE, IDirect3DQuery9**)>;

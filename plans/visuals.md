@@ -48,7 +48,8 @@
    darken the ambient share only. Guess: about 1 ms on the 780M; off by default at first. Sky and water masked.
 2. **Occlusion for the surface lights [R].** They cast no shadows, so a lamp behind a wall lights the ground in front.
    A short depth trace toward the strongest one or two lights stops the leak, sharing the occlusion target. In view
-   only. Lumenveil's is 16 steps per light; Phase 3 wants it for spell lights.
+   only. Lumenveil's is 16 steps per light; Phase 3 wants it for spell lights: options and first step in
+   [spell-lights.md](spell-lights.md), Shadows.
 3. **Night darkness where nothing lights a surface [R].** Lumenveil darkens night where no light reaches
    (`NightDarkness() * Moonlit(albedoLuminance)`), so lamps stand out. A look change; judge after the soft sum is seen.
 

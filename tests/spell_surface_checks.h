@@ -48,6 +48,12 @@ constexpr float kBrightestAssumedAlbedo = 0.5f;
 constexpr float kBlueOverGreenOnGrass = 1.3f;
 constexpr float kBladeShareOfTheGround = 0.3f;
 constexpr int kStepsOnGrassNearTheLoggedShield = 40;
+constexpr uintptr_t kDimGlowModel = 0xD1;
+constexpr float kDimGlowHeight = 0.5f;
+constexpr float kDimGlowStrength = 0.18f;
+constexpr float kDimGlowExtent = 1.66f;
+constexpr float kDimGlowColour = 0.8f;
+constexpr int kStepsSeenUnderADimGlow = 2;
 
 struct Night
 {
@@ -529,6 +535,72 @@ void CheckSpellLightsInFogZeroKeepsTheGroundPoolOnly(Harness& h, const std::wstr
           "where with 1 the spell glows in it");
     Check(bothLit.rendered && bothLit.draws == 1 && poolLift >= kStepsSeenOnDarkGrassAtSixYards,
           "with SpellLightsInFog=0 the spell light still lights the ground around it with the surface pass");
+    vf_test_set_config(&saved);
+}
+
+LocalPointLight DimGlowLight(const Config& config)
+{
+    SpellGlow glow;
+    glow.model = kDimGlowModel;
+    const Vec3 centre = Add(kGameLikeWorldOffset, {kCharacterAhead + kProbeDistances[0], 0, kDimGlowHeight});
+    const float at[3] = {centre.x, centre.y, centre.z};
+    const float half = kDimGlowExtent / std::sqrt(3.0f);
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        glow.boundsMin[axis] = at[axis] - half;
+        glow.boundsMax[axis] = at[axis] + half;
+        glow.color[axis] = kDimGlowColour;
+    }
+    glow.strength = kDimGlowStrength;
+    SpellLightCollector lights;
+    lights.Add(glow);
+    lights.Publish();
+    LocalPointLight light;
+    lights.Light(0, config.spellLightIntensity, light);
+    return light;
+}
+
+FrameInputs DimGlowInputs(Scene& scene, const Config& config)
+{
+    FrameInputs input = NightInputs(kEarlierNight, scene, config, {});
+    engine::SelectLocalPointLight(input.localLights, DimGlowLight(config), input.camPos,
+                                  LocalLightUpload(config, input.mapId));
+    return input;
+}
+
+void CheckADimSpellGlowLightsTheNightGround(Harness& h, const std::wstring& outDir)
+{
+    Config saved;
+    vf_test_get_config(&saved);
+    Config config = OwnersConfig(saved);
+    config.spellLightIntensity = Config{}.spellLightIntensity;
+    Scene scene = NightScene();
+    UINT xs[kProbeCount] = {};
+    UINT ys[kProbeCount] = {};
+    if (!GroundProbes(scene, xs, ys))
+    {
+        Check(false, "the ground 1 to 10 yd beyond the dim glow is in view");
+        return;
+    }
+    const FrameInputs probe = DimGlowInputs(scene, config);
+    const LocalPointLight& glow = probe.localLights.pointLights[0];
+    std::printf("     dim glow on the ground: %u light uploaded (%.4f %.4f %.4f), reach %.2f yd\n",
+                probe.localLights.pointLightCount, glow.uploadedColor[0], glow.uploadedColor[1],
+                glow.uploadedColor[2], glow.cutoff);
+    const std::vector<SceneVertex> withoutTheNightGround = h.scene;
+    h.scene = NightGround(kEarlierNight, kPaleGroundAlbedo, false);
+    const LitFrame unlit = RenderNight(h, kEarlierNight, scene, config, {});
+    const LitFrame lit = RenderSettled(h, scene, config, [&] { return DimGlowInputs(scene, config); });
+    RenderNight(h, kEarlierNight, scene, config, {});
+    h.scene = withoutTheNightGround;
+    surface_light_checks::SaveWorldView(outDir, L"spell-dim-glow-night-off.png", unlit, scene.world);
+    surface_light_checks::SaveWorldView(outDir, L"spell-dim-glow-night.png", lit, scene.world);
+    const SpellFrames frames = {unlit, lit};
+    const GroundReading onPale = ReadGround(frames, xs, ys);
+    PrintGround("pale ground under a dim glow (strength 0.18, 1.66 yd)", onPale);
+    Check(lit.rendered && BrightestSteps(onPale.at[0]) >= kStepsSeenUnderADimGlow,
+          "a dim spell glow half a yard above pale ground at night lights the ground under it at the shipped "
+          "SpellLightIntensity");
     vf_test_set_config(&saved);
 }
 

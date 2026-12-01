@@ -36,6 +36,7 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `SpellLightsInFog` | 1 | 0 = spell lights light surfaces only, without their glow in the fog (most of their cost) |
 | `SurfaceLights` | 1 | The world's lamps also light surfaces, 0..2 (needs `LocalLights=1`); 0 = off |
 | `SpellSurfaceLights` | 0.6 | The spell lights also light surfaces, 0..2 (needs `LocalLights=1`); 0 = off |
+| `SpellLightShadows` | 0 | 1 = on-screen blockers shadow the strongest spell light's pool on surfaces (0.2-1 ms) |
 | `LightsFollowObjects` | 1 | A light in view whose object the client stopped drawing fades out with it |
 | `InteriorAware`, `InteriorDensity` | 1, 0.15 | Fade outdoor layers indoors, keeping this fraction of their density |
 | `InteriorFarFog` | 1.0 | Native distance-fog density kept indoors (0..1); lower values clear dungeon haze |

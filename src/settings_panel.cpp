@@ -303,7 +303,7 @@ bool DrawLight(Config& c)
                       "Glowing spell effects and shields light the fog around them, in their own colour");
     changed |= Slider(c, &Config::spellLightIntensity, "Spell light intensity", "%.2f",
                       "Brightness and reach of the spell lights. The local light intensity and the region sliders "
-                      "are for the world's lamps only. A small glow shines at half the power of a large one");
+                      "are for the world's lamps only. A larger glow reaches further, not brighter");
     changed |= Slider("Spell light slots", c.spellLightSlots, 0, static_cast<int>(kMaxSpellLights),
                       "How many spell lights shine at once, on top of the world's eight lamps, which keep their "
                       "slots whatever the value. The spells with the most light on your character win; a glow "
@@ -318,6 +318,11 @@ bool DrawLight(Config& c)
     changed |= Slider(c, &Config::spellSurfaceLights, "Spell lights on surfaces", "%.2f",
                       "Spell lights also light the ground, walls and models around them, as the lamps do with "
                       "Lights on surfaces. 0 = off");
+    changed |= Toggle("Spell light shadows", c.spellLightShadows,
+                      "The spell light with the most light on your character casts shadows in its pool: a wall or a "
+                      "blade of grass between a surface and the spell keeps most of its light off, and grass shadows "
+                      "sway with the grass. Only things on screen cast them. About 0.2 ms with a small spell light, "
+                      "up to about 1 ms with one that fills the screen");
     changed |= Toggle("Light shafts", c.lightShafts,
                       "Shadowed in-scattering: terrain, buildings and trees block the sun or moon light in the fog, "
                       "so it shines through only where the light reaches");

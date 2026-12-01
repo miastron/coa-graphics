@@ -74,6 +74,12 @@ EXPORTS
     vf_test_keep_surface_lights_in_target
     vf_test_light_surfaces_over_the_whole_view
     vf_test_take_god_rays_from_target
+    vf_test_lift_spell_shadow_trace
+    vf_test_spell_grass_casters
+    vf_test_spell_grass_map_size
+    vf_test_read_spell_grass_map
+    vf_test_hook_spell_shadow_units
+    vf_test_hook_spell_shadow_unit_reads
     vf_test_record_fog_frame
     vf_test_fail_water_mask_uploads
     vf_test_water_masks_uploaded

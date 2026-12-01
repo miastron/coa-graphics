@@ -9,6 +9,7 @@ using GrassBandsFn = bool (*)(uint32_t id, ModelBands& out);
 using GrassShadowFn = bool (*)(unsigned first, unsigned count, float* out);
 using GrassUploadFn = void (*)(unsigned first, const float* data, unsigned count);
 struct WaterInputs;
+struct WaterContact;
 struct M2BatchFogArgs;
 
 namespace engine
@@ -82,6 +83,8 @@ const void* RetargetWorldTextDrawThunk(uintptr_t target);
 const void* RetargetTargetCircleThunk(uintptr_t render, uintptr_t renderFacing);
 void UseTestWaterClient(const FrameInputs& in, const WaterInputs& water);
 unsigned TestWaterContactReads();
+void UseTestSpellShadowUnits(const WaterContact* units, unsigned count);
+unsigned TestSpellShadowUnitReads();
 void RefuseTestWaterContacts(bool refused);
 const void* RetargetWaterPassThunk(uintptr_t target);
 const void* RetargetMeshBatchDrawThunk(uintptr_t target);

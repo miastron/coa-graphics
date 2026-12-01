@@ -1153,6 +1153,296 @@ bool MeasureSpellLightCost(Harness& h)
     std::printf("quality %d (default), fog pass time added by spell lights:\n%s", defaultQuality, summary.c_str());
     return true;
 }
+
+constexpr uint32_t kShadowCostSpells = 4;
+constexpr UINT kGrassMapSizes[] = {512, 1024};
+constexpr int kMapPixelSteps[] = {0, 8, 16};
+constexpr int kTracePixelSteps = 64;
+constexpr int kTraceGateDivisors[] = {1024, 256, 128, 64, 32, 16};
+constexpr float kDensePatchHalfSide = 6.5f;
+constexpr float kDensePatchSpacing = 0.25f;
+constexpr float kDenseBladeWidth = 0.12f;
+constexpr float kDenseBladeHeight = 0.6f;
+constexpr int kSplitPairs = 16;
+constexpr Vec3 kAbsolute = {0, 0, 0};
+constexpr float kSpellShadowClearYards = 1.5f;
+constexpr uint32_t kShadowCostUnits[] = {0, 4, 8};
+constexpr float kNearestCostUnit = 2.5f;
+constexpr float kCostUnitSpacing = 0.5f;
+constexpr float kCostUnitRadius = 0.4f;
+constexpr float kCostUnitHeight = 2.0f;
+
+enum class ShadowGround
+{
+    Street,
+    Thicket,
+    Dense,
+};
+
+constexpr ShadowGround kShadowCostGrounds[] = {ShadowGround::Street, ShadowGround::Thicket, ShadowGround::Dense};
+
+const char* ShadowGroundName(ShadowGround ground)
+{
+    return ground == ShadowGround::Street ? "street" : (ground == ShadowGround::Thicket ? "thicket" : "dense");
+}
+
+void AddDensePatch(std::vector<SceneVertex>& scene, Vec3 centre)
+{
+    for (float x = -kDensePatchHalfSide; x < kDensePatchHalfSide; x += kDensePatchSpacing)
+        for (float y = -kDensePatchHalfSide; y < kDensePatchHalfSide; y += kDensePatchSpacing)
+        {
+            const Vec3 root = {centre.x + x, centre.y + y, centre.z};
+            AddQuad(scene, root, {root.x, root.y + kDenseBladeWidth, root.z},
+                    {root.x, root.y + kDenseBladeWidth, root.z + kDenseBladeHeight},
+                    {root.x, root.y, root.z + kDenseBladeHeight}, kBladeColor, kAbsolute);
+        }
+}
+
+std::vector<SceneVertex> ShadowCostScene(const Street& street, ShadowGround ground)
+{
+    const Ground under = ground == ShadowGround::Street ? Ground::Street : Ground::Thicket;
+    std::vector<SceneVertex> scene = SceneAlong(street, under);
+    if (ground == ShadowGround::Dense)
+        AddDensePatch(scene, CharacterPoint(street));
+    return scene;
+}
+
+std::vector<float> CastersNear(const std::vector<SceneVertex>& scene, size_t firstCaster, Vec3 centre, float reach)
+{
+    std::vector<float> positions;
+    for (size_t i = firstCaster; i + 2 < scene.size(); i += 3)
+    {
+        const float dx = scene[i].x - centre.x;
+        const float dy = scene[i].y - centre.y;
+        if (dx * dx + dy * dy > reach * reach)
+            continue;
+        for (size_t corner = i; corner < i + 3; ++corner)
+            positions.insert(positions.end(), {scene[corner].x, scene[corner].y, scene[corner].z});
+    }
+    return positions;
+}
+
+Config SpellShadowConfig(bool shadows, int pixelSteps, bool grassMap)
+{
+    Config config = SpellCostConfig(Config{}.quality);
+    config.spellLightShadows = shadows;
+    config.spellShadowPixelSteps = pixelSteps;
+    config.spellGrassShadowMap = grassMap;
+    return config;
+}
+
+constexpr int kShadowMeasurementRetries = 3;
+
+bool MeasureShadowPasses(Harness& h, const Config& config, const FrameInputs& inputs, Vec3 eye, FogPassTimes& times)
+{
+    for (int retry = 0; retry < kShadowMeasurementRetries; ++retry)
+        if (MeasurePasses(h, config, inputs, eye, times))
+            return true;
+    return false;
+}
+
+std::vector<WaterContact> UnitsAround(Vec3 centre, uint32_t count)
+{
+    std::vector<WaterContact> units(count);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const float angle = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(std::max(count, 1u));
+        const float distance = kNearestCostUnit + kCostUnitSpacing * static_cast<float>(i);
+        units[i].guid = i + 1;
+        units[i].position[0] = centre.x + distance * std::cos(angle);
+        units[i].position[1] = centre.y + distance * std::sin(angle);
+        units[i].position[2] = centre.z;
+        units[i].radius = kCostUnitRadius;
+        units[i].height = kCostUnitHeight;
+    }
+    return units;
+}
+
+struct ShadowCostRow
+{
+    ShadowGround ground;
+    const SpellSize* size;
+    const char* mode;
+    UINT mapSize;
+    size_t casterVertices;
+};
+
+void PrintSpellShadowRow(const ShadowCostRow& row, const FogPassTimes& times)
+{
+    std::printf("%s,%s,%s,%u,%zu,%.3f,%.3f,%.3f,%u\n", ShadowGroundName(row.ground), row.size->name, row.mode,
+                row.mapSize, row.casterVertices, Milliseconds(times.fog), Milliseconds(times.surfaceLights),
+                Milliseconds(times.grassMap), times.fog.frames);
+    std::fflush(stdout);
+}
+
+bool MeasureSpellShadowModes(Harness& h, const Street& street, const float* projection, const D3DVIEWPORT9& viewport,
+                             ShadowGround ground, size_t firstCaster, const SpellSize& size)
+{
+    FrameInputs inputs;
+    if (!SpellCostInputs(street, projection, viewport, SpellShadowConfig(false, 0, false), kMaxLampLights, size,
+                         SpellPlacement::Stacked, kShadowCostSpells, inputs))
+        return false;
+    const std::vector<float> casters = CastersNear(h.scene, firstCaster, CharacterPoint(street), size.reach);
+    const unsigned casterVertices = static_cast<unsigned>(casters.size() / 3);
+    vf_test_spell_grass_casters(casters.data(), casterVertices);
+    FogPassTimes times;
+    if (!MeasureShadowPasses(h, SpellShadowConfig(false, 0, false), inputs, street.eye, times))
+        return false;
+    PrintSpellShadowRow({ground, &size, "off", 0, casterVertices}, times);
+    for (int divisor : kTraceGateDivisors)
+    {
+        Config config = SpellShadowConfig(true, kTracePixelSteps, false);
+        config.spellShadowFaintestLight = 1.0f / static_cast<float>(divisor);
+        if (!MeasureShadowPasses(h, config, inputs, street.eye, times))
+            return false;
+        const std::string mode = "trace64/" + std::to_string(divisor);
+        PrintSpellShadowRow({ground, &size, mode.c_str(), 0, casterVertices}, times);
+    }
+    for (uint32_t units : kShadowCostUnits)
+    {
+        const std::vector<WaterContact> ring = UnitsAround(CharacterPoint(street), units);
+        FrameInputs among = inputs;
+        among.shadowUnits = {};
+        among.shadowUnits.count = units;
+        std::copy(ring.begin(), ring.end(), among.shadowUnits.contacts);
+        const bool measured =
+            MeasureShadowPasses(h, SpellShadowConfig(true, kTracePixelSteps, false), among, street.eye, times);
+        if (!measured)
+            return false;
+        const std::string mode = "trace64+" + std::to_string(units) + "units";
+        PrintSpellShadowRow({ground, &size, mode.c_str(), 0, casterVertices}, times);
+    }
+    for (UINT mapSize : kGrassMapSizes)
+    {
+        const UINT shipped = vf_test_spell_grass_map_size(mapSize);
+        for (int steps : kMapPixelSteps)
+        {
+            const Config config = SpellShadowConfig(true, steps, true);
+            const bool measured = MeasureShadowPasses(h, config, inputs, street.eye, times);
+            if (!measured)
+            {
+                vf_test_spell_grass_map_size(shipped);
+                return false;
+            }
+            const std::string mode = "map+" + std::to_string(steps);
+            PrintSpellShadowRow({ground, &size, mode.c_str(), mapSize, casterVertices}, times);
+        }
+        vf_test_spell_grass_map_size(shipped);
+    }
+    vf_test_spell_grass_casters(nullptr, 0);
+    return true;
+}
+
+std::vector<std::vector<SceneVertex>> SceneSlices(const std::vector<SceneVertex>& scene, int slices)
+{
+    std::vector<std::vector<SceneVertex>> sliced(slices);
+    const size_t triangles = scene.size() / 3;
+    for (int slice = 0; slice < slices; ++slice)
+        sliced[slice].assign(scene.begin() + triangles * slice / slices * 3,
+                             scene.begin() + triangles * (slice + 1) / slices * 3);
+    return sliced;
+}
+
+bool MeasureSplitFrame(Harness& h, Timer& timer, const FrameInputs& inputs, Vec3 eye, SpellGrassShadowMap& map,
+                       const SpellGrassLight& light, const std::vector<float>& casters, int pairs, double& median)
+{
+    const std::vector<SceneVertex> whole = h.scene;
+    const std::vector<std::vector<SceneVertex>> slices = SceneSlices(whole, kSplitPairs);
+    const size_t triangles = casters.size() / 9;
+    std::vector<std::vector<float>> parts(pairs);
+    for (int part = 0; part < pairs; ++part)
+        parts[part].assign(casters.begin() + triangles * part / pairs * 9,
+                           casters.begin() + triangles * (part + 1) / pairs * 9);
+    std::vector<double> samples;
+    bool ok = true;
+    for (int frame = 0; ok && frame < kWarmupFrames + kMeasuredFrames; ++frame)
+    {
+        h.BeginFrame();
+        ok = timer.Begin();
+        for (int slice = 0; ok && slice < kSplitPairs; ++slice)
+        {
+            if (slice < pairs)
+            {
+                ok = map.Begin(h.dev, light, static_cast<unsigned>(frame));
+                map.DrawCasters(h.dev, parts[slice]);
+                map.End(h.dev);
+            }
+            h.scene = slices[slice];
+            h.DrawScene(eye, inputs.cameraRelativeView, inputs.glProjection, inputs.viewport);
+        }
+        ok = ok && timer.End();
+        h.dev->EndScene();
+        double milliseconds = 0.0;
+        ok = ok && timer.Resolve(milliseconds) && SUCCEEDED(h.dev->Present(nullptr, nullptr, nullptr, nullptr));
+        if (ok && frame >= kWarmupFrames)
+            samples.push_back(milliseconds);
+    }
+    h.scene = whole;
+    if (!ok)
+        return false;
+    std::sort(samples.begin(), samples.end());
+    median = (samples[kMeasuredFrames / 2 - 1] + samples[kMeasuredFrames / 2]) * 0.5;
+    return true;
+}
+
+bool MeasureGrassMapSwitches(Harness& h, Timer& timer, const Street& street, const float* projection,
+                             const D3DVIEWPORT9& viewport, size_t firstCaster)
+{
+    const SpellSize& large = kSpellSizes[1];
+    FrameInputs inputs;
+    if (!SpellCostInputs(street, projection, viewport, SpellShadowConfig(false, 0, false), kMaxLampLights, large,
+                         SpellPlacement::Stacked, kShadowCostSpells, inputs))
+        return false;
+    const Vec3 character = CharacterPoint(street);
+    const SpellGrassLight light = {{character.x, character.y, character.z + kSpellHeight}, large.reach,
+                                   kSpellShadowClearYards};
+    const std::vector<float> casters = CastersNear(h.scene, firstCaster, character, large.reach);
+    SpellGrassShadowMap map;
+    double together = 0.0;
+    double split = 0.0;
+    double togetherAgain = 0.0;
+    if (!MeasureSplitFrame(h, timer, inputs, street.eye, map, light, casters, 1, together) ||
+        !MeasureSplitFrame(h, timer, inputs, street.eye, map, light, casters, kSplitPairs, split) ||
+        !MeasureSplitFrame(h, timer, inputs, street.eye, map, light, casters, 1, togetherAgain))
+        return false;
+    std::printf("split: dense ground scene drawn in %d slices, %zu caster vertices into a %u map; frame median %.3f / "
+                "%.3f ms with the casters in 1 Begin/End pair, %.3f ms in %d pairs interleaved: %.4f ms per extra "
+                "pair\n",
+                kSplitPairs, casters.size() / 3, map.Size(), together, togetherAgain, split, kSplitPairs,
+                (split - 0.5 * (together + togetherAgain)) / (kSplitPairs - 1));
+    return true;
+}
+
+bool MeasureSpellShadowCost(Harness& h)
+{
+    Timer timer;
+    if (!timer.Create(h.dev))
+        return false;
+    D3DADAPTER_IDENTIFIER9 adapter = {};
+    h.d3d->GetAdapterIdentifier(0, 0, &adapter);
+    std::printf("1080p spell shadow cost: %s; d3d9.dll %s; %s; %u lamps and %u stacked spells, quality %d, spell "
+                "reach cap %.0f yd; dense patch %.1f yd square at %.2f yd spacing\n",
+                adapter.Description, LoadedD3d9().c_str(), timer.Method(), kMaxLampLights, kShadowCostSpells,
+                Config{}.quality, kSpellLightMaxReach, 2.0f * kDensePatchHalfSide, kDensePatchSpacing);
+    float projection[16];
+    StreetProjection(projection);
+    const D3DVIEWPORT9 viewport = kStreetViewport;
+    const Street street = StreetOn(kGameLikeWorldOffset);
+    const size_t firstCaster = BuildScene().size();
+    h.scene = SceneAlong(street);
+    if (!WarmUpGpuClocks(h, timer, street, projection, viewport))
+        return false;
+    std::printf("ground,size,mode,map_size,caster_vertices,fog_ms,surface_lights_ms,map_ms,samples\n");
+    for (ShadowGround ground : kShadowCostGrounds)
+    {
+        h.scene = ShadowCostScene(street, ground);
+        for (const SpellSize& size : kSpellSizes)
+            if (!MeasureSpellShadowModes(h, street, projection, viewport, ground, firstCaster, size))
+                return false;
+    }
+    h.scene = ShadowCostScene(street, ShadowGround::Dense);
+    return MeasureGrassMapSwitches(h, timer, street, projection, viewport, firstCaster);
+}
 }
 
 int RunPerformance(D3DMULTISAMPLE_TYPE samples, const std::function<bool(Harness&)>& measure)

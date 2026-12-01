@@ -5,6 +5,9 @@
 constexpr uint32_t kMaxWaterContacts = 32;
 constexpr float kWaterContactRange = 48.0f;
 constexpr uint32_t kMaxNearbyUnits = 16;
+constexpr uint32_t kMaxShadowUnits = kMaxWaterContacts;
+constexpr float kShadowUnitRange = kWaterContactRange;
+constexpr float kMaxShadowUnitSize = 20.0f;
 
 struct WaterContact
 {
@@ -55,6 +58,9 @@ bool SelectWaterContact(WaterContactFrame& frame, const WaterContact& contact, c
 bool CaptureWaterContactsFrom(uintptr_t objectManager, const float centre[3], WaterContactFrame& out);
 bool WaterContactsSupported();
 bool CaptureWaterContacts(const float centre[3], WaterContactFrame& out);
+bool SelectShadowUnit(WaterContactFrame& frame, const WaterContact& unit, const float centre[3]);
+bool CaptureShadowUnitsFrom(uintptr_t objectManager, const float centre[3], WaterContactFrame& out);
+bool CaptureShadowUnits(const float centre[3], WaterContactFrame& out);
 bool SelectNearbyUnit(NearbyUnitFrame& frame, const NearbyUnit& unit, const float centre[3], float range);
 bool CaptureNearbyUnitsFrom(uintptr_t objectManager, const float centre[3], float range, NearbyUnitFrame& out);
 bool NearbyUnitsSupported();

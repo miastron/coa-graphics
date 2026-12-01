@@ -79,6 +79,8 @@ uintptr_t g_screenEffectsTarget = engine::kScreenEffectsTarget;
 bool g_failed = false;
 bool g_renderedLastFrame = false;
 bool g_renderedThisFrame = false;
+WaterContactFrame g_spellShadowUnits = {};
+bool g_spellShadowUnitsGathered = false;
 bool g_stockFogPushed = false;
 engine::StockFog g_savedStockFog = {};
 bool g_deviceChecked = false;
@@ -253,11 +255,18 @@ struct WorldClient
     void (*endWorld)();
     bool (*glowScreenEffectRuns)();
     int (*mapId)();
+    void (*shadowUnits)(const FrameInputs& in, WaterContactFrame& out);
 };
 
 void CaptureGameOpaqueState(IDirect3DDevice9* device)
 {
     engine::CaptureOpaqueState(device);
+}
+
+void GameSpellShadowUnits(const FrameInputs& in, WaterContactFrame& out)
+{
+    const CpuScope timed(CpuSpan::SpellShadowUnits);
+    engine::CaptureShadowUnits(in.cameraFocus, out);
 }
 
 const WorldClient kGameWorldClient = {&GameFogDevice,
@@ -269,7 +278,8 @@ const WorldClient kGameWorldClient = {&GameFogDevice,
                                       &engine::WriteStockFog,
                                       &engine::ClearOpaqueState,
                                       &engine::GlowScreenEffectRuns,
-                                      &engine::ReadCurrentMap};
+                                      &engine::ReadCurrentMap,
+                                      &GameSpellShadowUnits};
 
 FrameInputs g_testWorldFrame = {};
 bool g_testGlowScreenEffectRuns = false;
@@ -330,6 +340,15 @@ int TestMapId()
     return g_testWorldFrame.mapId;
 }
 
+WaterContactFrame g_testSpellShadowUnits = {};
+unsigned g_testSpellShadowUnitReads = 0;
+
+void TestSpellShadowUnits(const FrameInputs&, WaterContactFrame& out)
+{
+    out = g_testSpellShadowUnits;
+    ++g_testSpellShadowUnitReads;
+}
+
 const WorldClient kTestOpaqueCaptureClient = {&LatestFogDevice,
                                               &CaptureTestOpaqueState,
                                               &engine::HasOpaqueState,
@@ -339,7 +358,8 @@ const WorldClient kTestOpaqueCaptureClient = {&LatestFogDevice,
                                               &TestWriteStockFog,
                                               &engine::ClearOpaqueState,
                                               &TestGlowScreenEffectRuns,
-                                              &TestMapId};
+                                              &TestMapId,
+                                              &TestSpellShadowUnits};
 const WorldClient kTestFogClient = {&LatestFogDevice,
                                     &CaptureTestOpaqueState,
                                     &TestWorldCaptured,
@@ -349,7 +369,8 @@ const WorldClient kTestFogClient = {&LatestFogDevice,
                                     &TestWriteStockFog,
                                     &TestEndWorld,
                                     &TestGlowScreenEffectRuns,
-                                    &TestMapId};
+                                    &TestMapId,
+                                    &TestSpellShadowUnits};
 const WorldClient* g_worldClient = &kGameWorldClient;
 
 bool FogDrawsInPlaceOfStockFog()
@@ -623,6 +644,7 @@ void OnFrameBegin()
     ConfigureWind();
     UpdateSnow();
     g_renderedThisFrame = false;
+    g_spellShadowUnitsGathered = false;
     ResetTransparentFogFrame();
     if (FogDrawsInPlaceOfStockFog())
         PushStockFogOutOfRange();
@@ -839,6 +861,27 @@ struct WorldFogInputs
     FrameInputs in;
 };
 
+bool SpellLightSlotted(const LocalLightInputs& lights)
+{
+    for (uint32_t i = 0; i < std::min(lights.pointLightCount, kMaxUploadedLights); ++i)
+        if (lights.pointLights[i].source == LocalLightSource::Spell)
+            return true;
+    return false;
+}
+
+void GatherSpellShadowUnits(const Config& cfg, FrameInputs& in)
+{
+    in.shadowUnits = {};
+    if (!cfg.spellLightShadows || !SpellLightSlotted(in.localLights))
+        return;
+    if (!g_spellShadowUnitsGathered)
+    {
+        g_worldClient->shadowUnits(in, g_spellShadowUnits);
+        g_spellShadowUnitsGathered = true;
+    }
+    in.shadowUnits = g_spellShadowUnits;
+}
+
 WorldFogInputs ReadWorldFogInputs(const Config& cfg)
 {
     WorldFogInputs world = {};
@@ -847,6 +890,8 @@ WorldFogInputs ReadWorldFogInputs(const Config& cfg)
     if (g_stockFogPushed)
         UseClientFogRangeInsteadOfPushed(world.in);
     UseDeliveredGlow(world.in);
+    if (world.valid)
+        GatherSpellShadowUnits(cfg, world.in);
     world.cameraUnderLiquid = world.valid && world.in.inLiquid && !cfg.underwater;
     return world;
 }
@@ -3034,6 +3079,18 @@ void UseTestWaterClient(const FrameInputs& in, const WaterInputs& water)
 unsigned TestWaterContactReads()
 {
     return g_testWaterContactReads;
+}
+
+void UseTestSpellShadowUnits(const WaterContact* units, unsigned count)
+{
+    g_testSpellShadowUnits = {};
+    g_testSpellShadowUnits.count = std::min<uint32_t>(count, kMaxShadowUnits);
+    std::copy(units, units + g_testSpellShadowUnits.count, g_testSpellShadowUnits.contacts);
+}
+
+unsigned TestSpellShadowUnitReads()
+{
+    return g_testSpellShadowUnitReads;
 }
 
 void RefuseTestWaterContacts(bool refused)

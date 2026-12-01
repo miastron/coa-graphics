@@ -83,6 +83,7 @@ private:
         bool outOfView = false;
         bool shone = false;
         bool reportedAbsent = false;
+        bool reportedWaiting = false;
     };
 
     double PriorityOf(const LocalPointLight& candidate, const LocalLightCamera& camera) const;
@@ -97,6 +98,7 @@ private:
     static bool TakesFreeSlotBefore(const Entry& entry, const Entry& other);
     uint32_t SeatedCount() const;
     void Slot(Entry& entry);
+    void ReleaseSeatsOfLightsAbsentPastTheirBriefMiss();
     void ReleaseSeatsBeyondTheSeatCount();
     void FillFreeSlots();
     uint32_t AdoptOrphanedEvictions(const Entry& weakestEvicted, uint32_t orphans);
@@ -108,6 +110,7 @@ private:
     void RemoveSpentEntries();
     static bool ShownBefore(const Entry& entry, const Entry& other);
     uint32_t WriteOutput(LocalPointLight* output);
+    void LogSpellsWaitingForASeat();
     void LogEvent(const Entry& entry, const char* event);
 
     LightSeatPolicy m_policy;

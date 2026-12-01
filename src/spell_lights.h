@@ -11,8 +11,10 @@ constexpr uint32_t kMaxSpellLightModels = 32;
 constexpr uint32_t kMaxSpellGlowTrackKeys = 16;
 constexpr uint32_t kSpellGlowFullParticles = 8;
 constexpr float kSpellLightBaseReach = 3.0f;
-constexpr float kSpellLightReachPerExtent = 3.0f;
-constexpr float kSpellLightMaxReach = 20.0f;
+constexpr float kSpellLightReachInGlowRadii = 8.0f;
+constexpr float kSpellGlowExtentInRadii = 1.7320508f;
+constexpr float kSpellLightReachPerExtent = kSpellLightReachInGlowRadii / kSpellGlowExtentInRadii;
+constexpr float kSpellLightMaxReach = 17.0f;
 constexpr float kSpellGlowMaxExtent = 50.0f;
 constexpr float kSpellGlowOriginSlack = 5.0f;
 constexpr float kSpellGlowMaxTravel = 10.0f;
@@ -21,11 +23,10 @@ constexpr float kSpellLeadFullSpeed = 12.0f;
 constexpr float kSpellNominalFrameSeconds = 1.0f / 60.0f;
 constexpr float kSpellShortestFrameSeconds = 1.0f / 1000.0f;
 constexpr float kSpellLongestFrameSeconds = 0.1f;
-constexpr float kSpellLightSmallestPower = 0.5f;
-constexpr float kSpellGlowFullPowerExtent = 3.0f;
 constexpr uint32_t kSpellTintCacheEntries = 256;
 constexpr double kSpellLightDetailLogSeconds = 0.25;
 constexpr unsigned kSpellModelLogLinesPerWindow = 40;
+constexpr size_t kSpellModelNameLogChars = 96;
 constexpr double kSpellModelLogWindowSeconds = 1.0;
 
 namespace engine
@@ -55,6 +56,11 @@ constexpr uintptr_t kM2ModelBoneMatrices = 0x98;
 constexpr uintptr_t kM2ModelColors = 0xA0;
 constexpr uintptr_t kM2ModelTextures = 0xA4;
 constexpr uintptr_t kM2ModelDiffuseColor = 0x1A0;
+constexpr uintptr_t kM2ModelAttachParent = 0x48;
+constexpr uintptr_t kM2ModelWorldTransform = 0xB4;
+constexpr uintptr_t kM2ModelViewTransform = 0xF4;
+constexpr uintptr_t kM2SharedData = 0x150;
+constexpr uintptr_t kM2DataBounds = 0xA0;
 constexpr uintptr_t kM2SceneInverseView = 0xC4;
 constexpr uintptr_t kM2DataBoneCount = 0x2C;
 constexpr uintptr_t kM2DataColorCount = 0x48;
@@ -113,6 +119,11 @@ struct SpellGlow
     float originWeight = 0.0f;
     float travel[3] = {};
     float travelWeight = 0.0f;
+    float anchor[3] = {};
+    float anchorWeight = 0.0f;
+    float tint[3] = {1.0f, 1.0f, 1.0f};
+    uintptr_t fileName = 0;
+    bool attached = false;
 };
 
 struct SpellGlowShape
@@ -122,7 +133,6 @@ struct SpellGlowShape
 };
 
 SpellGlowShape ShapeOfSpellGlow(const SpellGlow& merged, float frameSeconds);
-float SpellLightPower(float extent);
 
 using TextureTintReader = bool (*)(uintptr_t texture, bool alphaWeighted, float tint[3]);
 
@@ -136,6 +146,11 @@ public:
     uint32_t Gathering() const { return m_gatheringCount; }
     uint32_t Count() const { return m_publishedCount; }
     uint32_t PublishedFrame() const { return m_publishedFrames; }
+    double FirstSeenSeconds(uintptr_t model) const;
+    const SpellGlow* Published(uint32_t index) const
+    {
+        return index < m_publishedCount ? &m_published[index] : nullptr;
+    }
     double PublishedSeconds() const { return m_publishedSeconds; }
     uintptr_t Model(uint32_t index) const { return index < m_publishedCount ? m_published[index].model : 0; }
     bool Light(uint32_t index, float intensity, LocalPointLight& out) const;
@@ -146,6 +161,7 @@ private:
         uintptr_t texture = 0;
         bool alphaWeighted = false;
         bool known = false;
+        uint32_t stamp = 0;
         float tint[3] = {};
     };
 
@@ -153,12 +169,16 @@ private:
     {
         uintptr_t model = 0;
         double detailSeconds = 0.0;
+        double firstSeconds = 0.0;
     };
 
     const CachedTint& CachedTintFor(const SpellGlow& glow);
+    void ReadTint(CachedTint& cached, uint32_t stamp);
     void Tint(SpellGlow& glow);
     void LogPublishedModels();
     void LogDetail(const SpellGlow& glow, const char* event);
+    void LogPlacement(const SpellGlow& glow, const SpellGlowShape& shape);
+    void LogIdentity(const SpellGlow& glow);
 
     TextureTintReader m_tintReader = nullptr;
     CachedTint m_tints[kSpellTintCacheEntries] = {};

@@ -69,6 +69,7 @@ struct LocalPointLight
     float attenuation[3] = {};
     float uploadedColor[3] = {};
     float sourceIntensity = 1.0f;
+    float linearWeight = 1.0f;
     float surfaceShare = 1.0f;
     float cutoff = 0.0f;
     double rankPriority = 0.0;
@@ -136,7 +137,9 @@ double LocalLightPriority(const LocalPointLight& light, const float cameraPositi
 double LocalLightPriorityForPeak(float peak, const LocalPointLight& light, const float cameraPosition[3]);
 void CharacterLightPoint(const float focus[3], float point[3]);
 double SpellLightRank(const LocalPointLight& light, const float characterPoint[3]);
-float SpellLightReachAtUnitIntensity(const LocalPointLight& light, const PointLightUpload& upload);
+double SpellLightAtTheCharacter(const LocalPointLight& light, const float focus[3], const float cameraPosition[3]);
+float SpellLightReachAtUnitIntensity(const LocalPointLight& light, const PointLightUpload& upload,
+                                     float* peakAtUnitIntensity = nullptr);
 uint32_t LampLightCount(const LocalLightInputs& lights);
 bool SelectLocalPointLight(LocalLightInputs& out, const LocalPointLight& light, const float cameraPosition[3],
                            const PointLightUpload& upload);

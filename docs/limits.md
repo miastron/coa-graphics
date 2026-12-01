@@ -98,7 +98,7 @@ default colours still differ from Classic.
   so a missile that lit the fog like an 18 yd lamp now adds about a fifth of that. The two numbers are choices.
 - Each colour is multiplied by its first texture's mean colour, scaled to a peak of 1 (weighted by texel alpha for the
   alpha-added blend). So a white track on a blue texture lights the fog blue.
-- The sphere reaches 3 yd plus three times the glows' half-diagonal, at most 20 yd. Textures in formats other than
+- The sphere reaches 3 yd plus three times the glows' half-diagonal, at most 17 yd. Textures in formats other than
   DXT1/3/5 and 16- and 32-bit RGB keep the track colour.
 - Alpha-blended glows, ribbons, model particles and spell effects stored outside `Spells\` do not glow.
 - Spell lights fade in over 0.05 s and out over 0.15 s instead of a second, and have seats of their own after the

@@ -305,6 +305,57 @@ bool WalkVisibleUnits(uintptr_t manager, const float centre[3], WaterContactFram
     }
 }
 
+bool ReadShadowUnitUnsafe(uintptr_t object, WaterContact& unit)
+{
+    if (!IsUnit(object))
+        return false;
+    unit.guid = Read<uint64_t>(object + kObjectGuid);
+    unit.onTransport = Read<uint64_t>(object + kUnitTransportGuid) != 0;
+    uintptr_t position = object + kUnitPosition;
+    if (unit.onTransport)
+    {
+        const uintptr_t entity = Read<uintptr_t>(object + kObjectWorldEntity);
+        if (!ValidPointer(entity, kEntitySize))
+            return false;
+        position = entity + kEntityWorldPosition;
+    }
+    std::memcpy(unit.position, reinterpret_cast<const void*>(position), sizeof(unit.position));
+    unit.radius = Read<float>(object + kUnitCollisionRadius);
+    unit.height = Read<float>(object + kUnitCollisionHeight);
+    return true;
+}
+
+bool WalkShadowUnitsUnsafe(uintptr_t manager, const float centre[3], WaterContactFrame& out)
+{
+    return WalkVisibleObjectsUnsafe(manager, out.truncated, [&](uintptr_t object) {
+        WaterContact unit;
+        if (ReadShadowUnitUnsafe(object, unit))
+            engine::SelectShadowUnit(out, unit, centre);
+        return false;
+    });
+}
+
+bool WalkShadowUnits(uintptr_t manager, const float centre[3], WaterContactFrame& out)
+{
+    __try
+    {
+        return WalkShadowUnitsUnsafe(manager, centre, out);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+bool PlausibleShadowUnit(const WaterContact& unit)
+{
+    for (float axis : unit.position)
+        if (!FiniteWithin(axis, -kMaxWorldCoordinate, kMaxWorldCoordinate))
+            return false;
+    return unit.radius > 0.0f && FiniteWithin(unit.radius, 0.0f, kMaxShadowUnitSize) && unit.height > 0.0f &&
+           FiniteWithin(unit.height, 0.0f, kMaxShadowUnitSize);
+}
+
 bool UnitIsMounted(uintptr_t object)
 {
     return Read<int32_t>(object + kUnitMountState) > 0 &&
@@ -524,6 +575,53 @@ bool CaptureWaterContactsFrom(uintptr_t objectManager, const float centre[3], Wa
     if (valid)
         out = captured;
     return valid;
+}
+
+bool SelectShadowUnit(WaterContactFrame& frame, const WaterContact& unit, const float centre[3])
+{
+    if (frame.count > kMaxShadowUnits || !ValidCentre(centre) || !PlausibleShadowUnit(unit) ||
+        SquaredGroundDistance(unit, centre) > static_cast<double>(kShadowUnitRange) * kShadowUnitRange)
+        return false;
+    uint32_t index = 0;
+    while (index < frame.count && !Precedes(unit, frame.contacts[index], centre))
+        ++index;
+    if (index == kMaxShadowUnits)
+        return false;
+    const uint32_t count = std::min(frame.count + 1, kMaxShadowUnits);
+    for (uint32_t i = count - 1; i > index; --i)
+        frame.contacts[i] = frame.contacts[i - 1];
+    frame.contacts[index] = unit;
+    frame.count = count;
+    return true;
+}
+
+bool CaptureShadowUnitsFrom(uintptr_t objectManager, const float centre[3], WaterContactFrame& out)
+{
+    out = {};
+    if (!ValidCentre(centre))
+        return false;
+    if (!objectManager)
+        return true;
+    WaterContactFrame captured;
+    const bool valid = WalkShadowUnits(objectManager, centre, captured);
+    if (valid)
+        out = captured;
+    return valid;
+}
+
+bool CaptureShadowUnits(const float centre[3], WaterContactFrame& out)
+{
+    out = {};
+    uintptr_t manager = 0;
+    if (!WaterContactsSupported() || !ValidCentre(centre) || !ReadObjectManager(manager))
+        return false;
+    if (!CaptureShadowUnitsFrom(manager, centre, out))
+        return false;
+    uintptr_t after = 0;
+    if (ReadObjectManager(after) && after == manager)
+        return true;
+    out = {};
+    return false;
 }
 
 bool SelectNearbyUnit(NearbyUnitFrame& frame, const NearbyUnit& unit, const float centre[3], float range)

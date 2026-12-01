@@ -501,6 +501,8 @@ LocalLightSelection BoundCandidate(const LocalPointLight& light, const PointLigh
     candidate = light;
     const PointLightUpload sourceUpload = engine::SourceUpload(upload, light.source);
     engine::UploadedPointLightColor(candidate.color, sourceUpload, candidate.uploadedColor);
+    for (float& channel : candidate.uploadedColor)
+        channel *= candidate.linearWeight;
     candidate.surfaceShare = engine::UnscaledShareOfUploadedColor(candidate, sourceUpload);
     candidate.cutoff = engine::PointLightCutoff(candidate.uploadedColor, candidate.attenuation, sourceUpload.reach);
     if (IsSpell(candidate) && !(BoundReachAtUnitIntensity(candidate) >= kSpellLightMinReach))
@@ -661,7 +663,7 @@ float UnscaledShareOfUploadedColor(const LocalPointLight& light, const PointLigh
     float unscaled[3];
     UploadedPointLightColor(unscaledCaptured, upload, unscaled);
     const float uploadedPeak = PeakColor(light.uploadedColor);
-    return uploadedPeak > 0.0f ? PeakColor(unscaled) / uploadedPeak : 1.0f;
+    return uploadedPeak > 0.0f ? PeakColor(unscaled) * light.linearWeight / uploadedPeak : 1.0f;
 }
 
 float DistanceWhereAttenuationReaches(const float attenuation[3], double denominator)
@@ -723,10 +725,20 @@ double SpellLightRank(const LocalPointLight& light, const float characterPoint[3
     return LocalLightPriority(light, characterPoint);
 }
 
-float SpellLightReachAtUnitIntensity(const LocalPointLight& light, const PointLightUpload& upload)
+double SpellLightAtTheCharacter(const LocalPointLight& light, const float focus[3], const float cameraPosition[3])
+{
+    float characterPoint[3];
+    CharacterLightPoint(UsableFocus(focus, cameraPosition), characterPoint);
+    return SpellLightRank(light, characterPoint);
+}
+
+float SpellLightReachAtUnitIntensity(const LocalPointLight& light, const PointLightUpload& upload,
+                                     float* peakAtUnitIntensity)
 {
     LocalPointLight bound;
     BoundCandidate(light, upload, bound);
+    if (peakAtUnitIntensity)
+        *peakAtUnitIntensity = PeakColor(bound.uploadedColor) * bound.surfaceShare;
     return BoundReachAtUnitIntensity(bound);
 }
 

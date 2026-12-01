@@ -10,6 +10,8 @@
 #include "gpu_timing.h"
 #include "msaa_depth.h"
 #include "retry_gate.h"
+#include "spell_grass_shadow.h"
+#include "spell_shadow_units.h"
 #include "surface_light_area.h"
 #include "terrain_shadows.h"
 #include "transparent_fog.h"
@@ -23,6 +25,7 @@ void ForceFogParams(const FogParams* fog);
 void KeepSurfaceLightsInTheTarget(bool keep);
 void LightSurfacesOverTheWholeView(bool wholeView);
 void TakeGodRaysFromTheTarget(bool fromTarget);
+float LiftSpellShadowTrace(float yards);
 void RefuseRaySourceCopy(bool refused);
 #endif
 enum FogResourceKind : unsigned
@@ -108,6 +111,14 @@ private:
         CharacterOnScreen character = {};
     };
 
+    struct SpellShadowTrace
+    {
+        int slot;
+        int pixelSteps;
+        int spacedTaps;
+        float faintestLight;
+    };
+
     struct SurfaceLightFrame
     {
         D3DVIEWPORT9 viewport;
@@ -119,6 +130,11 @@ private:
         float toLightInView[3];
         const WorldShadowInputs* clientShadows;
         bool spellLights;
+        SpellShadowTrace spellShadow;
+        float grassMapLight[4];
+        float grassMap[4];
+        uint32_t capsuleCount;
+        float capsules[kShadowCapsuleRegisters][4];
     };
 
     template <typename Passes>
@@ -150,6 +166,9 @@ private:
                         const SurfaceLightFrame& frame);
     IDirect3DTexture9* LightTheSceneCopy(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture,
                                          const SurfaceLightFrame& frame);
+    void DrawSpellGrassMap(IDirect3DDevice9* dev, const Config& cfg, const FrameInputs& in, int slot);
+    void DescribeSpellGrassMap(const FrameInputs& in, float light[4], float map[4]) const;
+    static void DescribeShadowCapsules(const FrameInputs& in, int slot, SurfaceLightFrame& frame);
     void CountSurfaceLightCoverage(const SurfaceLightArea& area);
     void LogSurfaceLightCoverage();
     bool EnsureSceneBeside(IDirect3DDevice9* dev);
@@ -252,9 +271,10 @@ private:
     IDirect3DSurface9* m_probeReadback = nullptr;
     IDirect3DQuery9* m_probeCopied = nullptr;
     PendingDepthProbe m_pendingProbe;
-    std::array<GpuTimer*, 5> PassTimers()
+    std::array<GpuTimer*, 6> PassTimers()
     {
-        return {&m_marchTimer, &m_temporalTimer, &m_sceneCopyTimer, &m_surfaceLightTimer, &m_compositeTimer};
+        return {&m_marchTimer,        &m_temporalTimer,  &m_sceneCopyTimer,
+                &m_surfaceLightTimer, &m_compositeTimer, &m_grassMapTimer};
     }
 
     GpuTimer m_gpuTimer{"fog"};
@@ -263,6 +283,8 @@ private:
     GpuTimer m_sceneCopyTimer{"scene copy"};
     GpuTimer m_surfaceLightTimer{"surface lights"};
     GpuTimer m_compositeTimer{"composite"};
+    GpuTimer m_grassMapTimer{"grass map"};
+    SpellGrassShadowMap m_grassMap;
     WorldShadowInputs m_worldShadows;
     StockFogFit m_stockFogFit;
     GodRayFrame m_lateGodRays;

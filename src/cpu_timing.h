@@ -13,6 +13,7 @@ enum class CpuSpan : unsigned
     TreeSway,
     UnitWalk,
     WaterContacts,
+    SpellShadowUnits,
     LightWalk,
     LightTableWalk,
     GrassConstants,

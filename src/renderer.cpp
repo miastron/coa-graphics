@@ -94,9 +94,15 @@
 
 namespace
 {
-constexpr UINT kPixelConstants = 105;
+constexpr UINT kPixelConstants = kShadowCapsuleRegister + kShadowCapsuleRegisters;
 constexpr UINT kSurfaceLightRegister = 100;
-constexpr UINT kSurfaceLightRegisters = 5;
+constexpr UINT kSurfaceLightRegisters = 9;
+constexpr int kNoShadowedSpell = -1;
+constexpr float kSpellShadowKeptLight = 0.15f;
+constexpr float kSpellShadowClearYards = 1.5f;
+constexpr float kSpellShadowLiftYards = 0.0f;
+constexpr float kSpellGrassMapBiasYards = 0.05f;
+constexpr float kSpellGrassBladeThickness = 0.04f;
 constexpr uint32_t kSurfaceLightShapeFirstTexel = VF_LOCAL_LIGHT_SHAPE_FIRST_TEXEL;
 constexpr DWORD kSceneBeforeLightsStage = 1;
 constexpr DWORD kLocalLightStage = 8;
@@ -305,6 +311,7 @@ bool g_fogParamsForced = false;
 bool g_surfaceLightsKeptInTarget = false;
 bool g_surfacesLitOverTheWholeView = false;
 bool g_godRaysFromTarget = false;
+float g_spellShadowLiftYards = kSpellShadowLiftYards;
 bool g_raySourceCopyRefused = false;
 unsigned g_failedResourceKinds = 0;
 unsigned g_resourceCreationAttempts[kFogNoise + 1] = {};
@@ -383,6 +390,27 @@ uint32_t SpellLightCount(const LocalLightInputs& lights, uint32_t uploaded)
     for (uint32_t i = 0; i < uploaded; ++i)
         count += lights.pointLights[i].source == LocalLightSource::Spell ? 1 : 0;
     return count;
+}
+
+int ShadowedSpellSlot(const Config& cfg, const FrameInputs& in, const Float4* lightData, uint32_t uploaded)
+{
+    if (!cfg.spellLightShadows)
+        return kNoShadowedSpell;
+    int slot = kNoShadowedSpell;
+    double mostLight = 0.0;
+    for (uint32_t i = 0; i < uploaded; ++i)
+    {
+        const LocalPointLight& light = in.localLights.pointLights[i];
+        if (light.source != LocalLightSource::Spell || lightData[i * 3 + 1].w <= 0.0f)
+            continue;
+        const double atTheCharacter = engine::SpellLightAtTheCharacter(light, in.cameraFocus, in.camPos);
+        if (slot == kNoShadowedSpell || atTheCharacter > mostLight)
+        {
+            slot = static_cast<int>(i);
+            mostLight = atTheCharacter;
+        }
+    }
+    return slot;
 }
 
 uint32_t FogLightCount(const Config& cfg, const LocalLightInputs& lights, uint32_t uploaded)
@@ -549,6 +577,13 @@ void TakeGodRaysFromTheTarget(bool fromTarget)
     g_godRaysFromTarget = fromTarget;
 }
 
+float LiftSpellShadowTrace(float yards)
+{
+    const float previous = g_spellShadowLiftYards;
+    g_spellShadowLiftYards = yards;
+    return previous;
+}
+
 void RefuseRaySourceCopy(bool refused)
 {
     g_raySourceCopyRefused = refused;
@@ -584,6 +619,7 @@ void Renderer::ReleaseDefaultPool()
     SafeRelease(m_sceneCopy);
     SafeRelease(m_sceneBeside);
     SafeRelease(m_unmatchedPixelStencil);
+    m_grassMap.Release();
     m_unmatchedPixelStencilW = m_unmatchedPixelStencilH = 0;
     m_unmatchedPixelStencilFailed = false;
     m_targetRetry.Reset();
@@ -1561,6 +1597,7 @@ FogPassTimes Renderer::TakePassTimes()
     times.sceneCopy = m_sceneCopyTimer.TakeInterval();
     times.surfaceLights = m_surfaceLightTimer.TakeInterval();
     times.composite = m_compositeTimer.TakeInterval();
+    times.grassMap = m_grassMapTimer.TakeInterval();
     return times;
 }
 #endif
@@ -1741,6 +1778,51 @@ SurfaceLightArea AreaOfSurfaceLights(const Float4* lightData, uint32_t count, co
 }
 }
 
+void Renderer::DrawSpellGrassMap(IDirect3DDevice9* dev, const Config& cfg, const FrameInputs& in, int slot)
+{
+    if (!cfg.spellGrassShadowMap || slot == kNoShadowedSpell)
+        return;
+    const LocalPointLight& light = in.localLights.pointLights[slot];
+    const SpellGrassLight grassLight = {{light.position[0], light.position[1], light.position[2]}, light.cutoff,
+                                        kSpellShadowClearYards};
+    if (LogEnabled(LogLevel::Info))
+        m_grassMapTimer.Begin(dev);
+    if (!m_grassMap.Begin(dev, grassLight, m_frame))
+    {
+        m_grassMapTimer.Cancel();
+        return;
+    }
+    m_grassMap.DrawCasters(dev, SpellGrassCasters());
+    m_grassMap.End(dev);
+    m_grassMapTimer.End();
+}
+
+void Renderer::DescribeSpellGrassMap(const FrameInputs& in, float light[4], float map[4]) const
+{
+    if (!m_grassMap.DrawnOn(m_frame))
+        return;
+    const SpellGrassLight& drawn = m_grassMap.Light();
+    const float relative[3] = {drawn.world[0] - in.camPos[0], drawn.world[1] - in.camPos[1],
+                               drawn.world[2] - in.camPos[2]};
+    TransformDirection(relative, in.cameraRelativeView, light);
+    light[3] = 1.0f;
+    map[0] = 1.0f / drawn.reach;
+    map[1] = kSpellGrassMapBiasYards + kSpellGrassBladeThickness;
+    map[2] = 1.0f / m_grassMap.Size();
+    map[3] = 0.0f;
+}
+
+void Renderer::DescribeShadowCapsules(const FrameInputs& in, int slot, SurfaceLightFrame& frame)
+{
+    if (slot == kNoShadowedSpell)
+        return;
+    const LocalPointLight& light = in.localLights.pointLights[slot];
+    const ShadowCapsules capsules =
+        SelectShadowCapsules(in.shadowUnits, light.position, light.cutoff, kSpellShadowClearYards);
+    PackShadowCapsules(capsules, in.camPos, in.cameraRelativeView, frame.capsules);
+    frame.capsuleCount = capsules.count;
+}
+
 void Renderer::CountSurfaceLightCoverage(const SurfaceLightArea& area)
 {
     ++m_surfaceLightCoverage.frames;
@@ -1834,6 +1916,12 @@ void Renderer::DrawSurfaceLights(IDirect3DDevice9* dev, IDirect3DTexture9* depth
         {frame.toLightInView[0], frame.toLightInView[1], frame.toLightInView[2], frame.spellLights ? 1.0f : 0.0f},
         {clientShadows.count > 0 ? 1.0f : 0.0f, clientShadows.count > 1 ? 1.0f : 0.0f,
          clientShadows.hardwareComparison ? 1.0f : 0.0f, clientShadows.texelSize[0][0]},
+        {static_cast<float>(frame.spellShadow.slot), kSpellShadowKeptLight, kSpellShadowClearYards,
+         Seam(g_spellShadowLiftYards, kSpellShadowLiftYards)},
+        {static_cast<float>(frame.spellShadow.pixelSteps), static_cast<float>(frame.spellShadow.spacedTaps),
+         frame.spellShadow.faintestLight, static_cast<float>(frame.capsuleCount)},
+        {frame.grassMapLight[0], frame.grassMapLight[1], frame.grassMapLight[2], frame.grassMapLight[3]},
+        {frame.grassMap[0], frame.grassMap[1], frame.grassMap[2], frame.grassMap[3]},
     };
     float* const ambient = &constants[1].x;
     float* const direct = &constants[2].x;
@@ -1845,11 +1933,17 @@ void Renderer::DrawSurfaceLights(IDirect3DDevice9* dev, IDirect3DTexture9* depth
         direct[channel] = std::pow(direct[channel], kSurfaceDisplayGamma);
     }
     dev->SetPixelShaderConstantF(kSurfaceLightRegister, &constants[0].x, kSurfaceLightRegisters);
+    dev->SetPixelShaderConstantF(kShadowCapsuleRegister, frame.capsules[0], kShadowCapsuleRegisters);
     BindTexture(dev, 0, depthTexture, false);
     BindTexture(dev, kSceneBeforeLightsStage, draw.sceneBeforeLights, false);
     BindTexture(dev, kLocalLightStage, m_localLightData, false);
     BindWorldShadowMaps(dev, clientShadows);
+    const bool grassMapBound = frame.grassMapLight[3] > 0.0f;
+    if (grassMapBound)
+        BindTexture(dev, kSpellGrassMapStage, m_grassMap.Texture(), false);
     DrawFullscreenTriangle(dev);
+    if (grassMapBound)
+        BindWrappedVolume(dev, kSpellGrassMapStage, m_densityNoise);
     ++m_surfaceLightDraws;
     m_drawnSurfaceLightArea = frame.area;
 }
@@ -2186,7 +2280,9 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
         StrongestSurfaceLight(localConstants, pointLightCount) > 0.0f
             ? SurfaceLightVisibility(localConstants, pointLightCount, in.ambientColor, in.directColor)
             : 0.0f;
-    const SurfaceLightFrame surfaceLights = {
+    const int shadowedSpell = ShadowedSpellSlot(cfg, in, localConstants, pointLightCount);
+    DrawSpellGrassMap(dev, cfg, in, shadowedSpell);
+    SurfaceLightFrame surfaceLights = {
         vp,
         surfaceLightStrength > 0.0f ? AreaOfSurfaceLights(localConstants, pointLightCount, proj, vp)
                                     : SurfaceLightArea(),
@@ -2196,7 +2292,15 @@ bool Renderer::RenderPasses(IDirect3DDevice9* dev, const SceneDepth& depth, IDir
         in.directColor,
         {toLightInView[0], toLightInView[1], toLightInView[2]},
         &m_worldShadows,
-        SpellLightsOnSurfaces(localConstants, pointLightCount)};
+        SpellLightsOnSurfaces(localConstants, pointLightCount),
+        {shadowedSpell, std::max(cfg.spellShadowPixelSteps, 0), std::max(cfg.spellShadowSpacedTaps, 1),
+         cfg.spellShadowFaintestLight},
+        {},
+        {},
+        0,
+        {}};
+    DescribeSpellGrassMap(in, surfaceLights.grassMapLight, surfaceLights.grassMap);
+    DescribeShadowCapsules(in, shadowedSpell, surfaceLights);
     const bool lightsReachSurfaces = !surfaceLights.area.Empty();
     CountSurfaceLightCoverage(surfaceLights.area);
     const bool lightsGoIntoTheSceneCopy = lightsReachSurfaces && compositeBlendsInShader &&

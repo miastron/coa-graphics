@@ -1,7 +1,9 @@
 #include "spell_lights.h"
 
 #include "client_memory.h"
+#include "engine_actors.h"
 #include "log.h"
+#include "texture_tint.h"
 
 #include <windows.h>
 
@@ -68,6 +70,15 @@ const ClientCodeGuard kSpellLightCode[] = {
     {"model textures", 0x0081F508, 6, {0x8B, 0x82, 0xA4, 0x00, 0x00, 0x00}},
     {"model bones and inverse view", 0x00828AC2, 15,
      {0x8B, 0x53, 0x28, 0x03, 0x8B, 0x98, 0x00, 0x00, 0x00, 0x81, 0xC2, 0xC4, 0x00, 0x00, 0x00}},
+    {"bounding sphere model data", 0x0082C2E2, 9, {0x8B, 0x43, 0x2C, 0x8B, 0x80, 0x50, 0x01, 0x00, 0x00}},
+    {"bounding sphere attach parent and inverse view", 0x0082C2FA, 15,
+     {0x83, 0x7B, 0x48, 0x00, 0x74, 0x22, 0x8B, 0x4B, 0x28, 0x81, 0xC1, 0xC4, 0x00, 0x00, 0x00}},
+    {"bounding sphere view transform", 0x0082C30A, 6, {0x8D, 0x93, 0xF4, 0x00, 0x00, 0x00}},
+    {"bounding sphere world transform", 0x0082C322, 6, {0x8D, 0x83, 0xB4, 0x00, 0x00, 0x00}},
+    {"bounding sphere model bounds", 0x0082C33A, 11,
+     {0x8B, 0x83, 0x50, 0x01, 0x00, 0x00, 0x05, 0xA0, 0x00, 0x00, 0x00}},
+    {"bounding sphere bounds centre", 0x0082C34C, 14,
+     {0xD9, 0x00, 0xD8, 0x40, 0x0C, 0xD9, 0x40, 0x10, 0xD8, 0x40, 0x04, 0xD9, 0x40, 0x14}},
 };
 
 float UnitOrZero(float value)
@@ -134,6 +145,122 @@ bool NearBounds(const float point[3], const SpellGlow& glow)
               point[axis] <= glow.boundsMax[axis] + kSpellGlowOriginSlack))
             return false;
     return true;
+}
+
+void TransformPoint(const float point[3], const float matrix[kMatrixFloats], float out[3])
+{
+    for (int j = 0; j < 3; ++j)
+        out[j] = point[0] * matrix[j] + point[1] * matrix[4 + j] + point[2] * matrix[8 + j] + matrix[12 + j];
+}
+
+bool AuthoredBoundsCentre(uintptr_t model, float centre[3])
+{
+    const uintptr_t shared = Read<uintptr_t>(model + engine::kM2ModelShared);
+    if (!ValidPointer(shared, engine::kM2SharedData + sizeof(uintptr_t)))
+        return false;
+    const uintptr_t data = Read<uintptr_t>(shared + engine::kM2SharedData);
+    if (!ValidPointer(data, engine::kM2DataBounds + kBoundsFloats * sizeof(float)))
+        return false;
+    float bounds[kBoundsFloats];
+    ReadFloats(data + engine::kM2DataBounds, bounds, kBoundsFloats);
+    bool sized = false;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const float low = bounds[axis];
+        const float high = bounds[axis + 3];
+        if (!std::isfinite(low) || !std::isfinite(high) || low > high || high - low > 2.0f * kSpellGlowMaxExtent)
+            return false;
+        centre[axis] = 0.5f * (low + high);
+        sized = sized || high > low;
+    }
+    return sized;
+}
+
+bool ModelToWorld(uintptr_t model, uintptr_t worldScene, bool attached, const float point[3], float world[3])
+{
+    float matrix[kMatrixFloats];
+    if (!attached)
+    {
+        ReadFloats(model + engine::kM2ModelWorldTransform, matrix, kMatrixFloats);
+        TransformPoint(point, matrix, world);
+        return true;
+    }
+    if (!ValidPointer(worldScene, engine::kM2SceneInverseView + engine::kMatrixBytes))
+        return false;
+    float inverseView[kMatrixFloats];
+    float inView[3];
+    ReadFloats(model + engine::kM2ModelViewTransform, matrix, kMatrixFloats);
+    ReadFloats(worldScene + engine::kM2SceneInverseView, inverseView, kMatrixFloats);
+    TransformPoint(point, matrix, inView);
+    TransformPoint(inView, inverseView, world);
+    return true;
+}
+
+bool ReadAuthoredCentreUnsafe(uintptr_t model, uintptr_t worldScene, SpellGlow& glow)
+{
+    if (!ValidPointer(model, engine::kM2ModelViewTransform + engine::kMatrixBytes))
+        return false;
+    glow.attached = Read<uintptr_t>(model + engine::kM2ModelAttachParent) != 0;
+    float centre[3];
+    float world[3];
+    if (!AuthoredBoundsCentre(model, centre) || !ModelToWorld(model, worldScene, glow.attached, centre, world))
+        return false;
+    for (int axis = 0; axis < 3; ++axis)
+        if (!std::isfinite(world[axis]))
+            return false;
+    if (!NearBounds(world, glow))
+        return false;
+    std::memcpy(glow.anchor, world, sizeof(world));
+    glow.anchorWeight = 1.0f;
+    return true;
+}
+
+bool ReadAuthoredCentre(uintptr_t model, uintptr_t worldScene, SpellGlow& glow)
+{
+    __try
+    {
+        return ReadAuthoredCentreUnsafe(model, worldScene, glow);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        glow.anchorWeight = 0.0f;
+        return false;
+    }
+}
+
+uintptr_t ModelFileName(uintptr_t model)
+{
+    return Read<uintptr_t>(model + engine::kM2ModelShared) + engine::kM2SharedFileName;
+}
+
+bool CopyModelNameUnsafe(uintptr_t fileName, char* out, size_t size)
+{
+    if (!ValidRange(fileName, 1))
+        return false;
+    size_t length = 0;
+    for (; length + 1 < size; ++length)
+    {
+        const char c = Read<char>(fileName + length);
+        if (!c)
+            break;
+        out[length] = c;
+    }
+    out[length] = '\0';
+    return length > 0;
+}
+
+void CopyModelName(uintptr_t fileName, char* out, size_t size)
+{
+    out[0] = '\0';
+    __try
+    {
+        if (CopyModelNameUnsafe(fileName, out, size))
+            return;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+    strncpy_s(out, size, "(unreadable)", _TRUNCATE);
 }
 
 bool ShortTravel(const float travel[3])
@@ -259,14 +386,10 @@ bool ReadSpellGlowUnsafe(uintptr_t emitter, uintptr_t element, uintptr_t worldSc
     glow.texture = DeviceTexture(Read<uintptr_t>(emitter + engine::kEmitterTexture));
     glow.textureAlphaWeighted =
         Read<uint32_t>(emitter + engine::kEmitterMaterialBlend) == engine::kAdditiveParticleBlend;
+    glow.fileName = ModelFileName(glow.model);
+    ReadAuthoredCentre(glow.model, worldScene, glow);
     out = glow;
     return true;
-}
-
-void TransformPoint(const float point[3], const float matrix[kMatrixFloats], float out[3])
-{
-    for (int j = 0; j < 3; ++j)
-        out[j] = point[0] * matrix[j] + point[1] * matrix[4 + j] + point[2] * matrix[8 + j] + matrix[12 + j];
 }
 
 bool MeshColor(uintptr_t model, uintptr_t data, uintptr_t batch, float color[3])
@@ -372,6 +495,8 @@ bool ReadSpellMeshGlowUnsafe(uintptr_t sceneRender, uintptr_t worldScene, SpellG
         return false;
     glow.texture = MeshTexture(glow.model, data, batch);
     glow.textureAlphaWeighted = blend == engine::kM2AdditiveBlend;
+    glow.fileName = ModelFileName(glow.model);
+    ReadAuthoredCentre(glow.model, worldScene, glow);
     out = glow;
     return true;
 }
@@ -422,11 +547,14 @@ SpellGlow WeightedByStrength(const SpellGlow& glow)
     SpellGlow weighted = glow;
     weighted.originWeight = glow.originWeight * glow.strength;
     weighted.travelWeight = glow.travelWeight * glow.strength;
+    weighted.anchorWeight = glow.anchorWeight * glow.strength;
     for (int axis = 0; axis < 3; ++axis)
     {
         weighted.color[axis] = glow.color[axis] * glow.strength;
+        weighted.tint[axis] = glow.tint[axis] * glow.strength;
         weighted.origin[axis] = glow.origin[axis] * weighted.originWeight;
         weighted.travel[axis] = glow.travel[axis] * weighted.travelWeight;
+        weighted.anchor[axis] = glow.anchor[axis] * weighted.anchorWeight;
     }
     return weighted;
 }
@@ -438,12 +566,27 @@ void Widen(SpellGlow& merged, const SpellGlow& weighted)
         merged.boundsMin[axis] = std::min(merged.boundsMin[axis], weighted.boundsMin[axis]);
         merged.boundsMax[axis] = std::max(merged.boundsMax[axis], weighted.boundsMax[axis]);
         merged.color[axis] += weighted.color[axis];
+        merged.tint[axis] += weighted.tint[axis];
         merged.origin[axis] += weighted.origin[axis];
         merged.travel[axis] += weighted.travel[axis];
+        merged.anchor[axis] += weighted.anchor[axis];
     }
     merged.strength += weighted.strength;
     merged.originWeight += weighted.originWeight;
     merged.travelWeight += weighted.travelWeight;
+    merged.anchorWeight += weighted.anchorWeight;
+    merged.attached = merged.attached || weighted.attached;
+}
+
+bool Anchored(const SpellGlow& merged)
+{
+    return merged.anchorWeight > 0.0f;
+}
+
+void AnchorOf(const SpellGlow& merged, float anchor[3])
+{
+    for (int axis = 0; axis < 3; ++axis)
+        anchor[axis] = merged.anchor[axis] / merged.anchorWeight;
 }
 
 float LeadAtSpeed(float speed)
@@ -464,6 +607,7 @@ struct SpellRejection
 {
     uintptr_t model = 0;
     LocalLightSelection selection = LocalLightSelection::Selected;
+    bool shone = false;
 };
 
 struct SpellRejectionLog
@@ -479,28 +623,50 @@ SpellRejectionLog& RejectionLog()
     return log;
 }
 
-void NoteSpellSelection(const SpellLightCollector& lights, uintptr_t model, LocalLightSelection selection,
-                        float unitReach, SpellRejection* seen, uint32_t& seenCount)
+void LogSpellCandidate(const SpellLightCollector& lights, uint32_t index, const LocalPointLight& light,
+                       const PointLightUpload& upload, LocalLightSelection selection)
+{
+    const SpellGlow* glow = lights.Published(index);
+    if (!glow || !(glow->strength > 0.0f))
+        return;
+    float colour[3];
+    float tint[3];
+    for (int channel = 0; channel < 3; ++channel)
+    {
+        colour[channel] = glow->color[channel] / glow->strength;
+        tint[channel] = glow->tint[channel] / glow->strength;
+    }
+    float peak = 0.0f;
+    const float reach =
+        light.nativeId == glow->model ? engine::SpellLightReachAtUnitIntensity(light, upload, &peak) : 0.0f;
+    VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: candidate %s; colour %.3f %.3f %.3f, tint %.2f %.2f %.2f, "
+                 "weight %.3f, peak at SpellLightIntensity 1 %.4f, reach %.2f yd (minimum %.2f yd)",
+                 static_cast<unsigned>(glow->model), lights.PublishedFrame(), lights.PublishedSeconds(),
+                 engine::LocalLightSelectionName(selection), colour[0], colour[1], colour[2], tint[0], tint[1],
+                 tint[2], light.linearWeight, peak, reach, kSpellLightMinReach);
+}
+
+void NoteSpellSelection(const SpellLightCollector& lights, uint32_t index, const LocalPointLight& light,
+                        const PointLightUpload& upload, LocalLightSelection selection, SpellRejection* seen,
+                        uint32_t& seenCount)
 {
     SpellRejectionLog& log = RejectionLog();
-    LocalLightSelection previous = LocalLightSelection::Selected;
+    const uintptr_t model = lights.Model(index);
+    const SpellRejection* previous = nullptr;
     for (uint32_t i = 0; i < log.count; ++i)
         if (log.last[i].model == model)
-            previous = log.last[i].selection;
+            previous = &log.last[i];
+    const bool shoneBefore = previous && previous->shone;
+    const SpellRejection now = {model, selection, shoneBefore || selection == LocalLightSelection::Selected};
     if (seenCount < kMaxSpellLightModels)
-        seen[seenCount++] = {model, selection};
-    if (selection == previous || !log.budget.Admit(lights.PublishedSeconds(), "spell light candidates"))
-        return;
-    if (selection == LocalLightSelection::Selected)
-        VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: candidate selected again", static_cast<unsigned>(model),
-                     lights.PublishedFrame(), lights.PublishedSeconds());
-    else if (selection == LocalLightSelection::TooSmall)
-        VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: candidate rejected, %s: %.2f yd, minimum %.2f yd",
+        seen[seenCount++] = now;
+    if ((!previous || previous->selection != selection) &&
+        log.budget.Admit(lights.PublishedSeconds(), "spell light candidates"))
+        LogSpellCandidate(lights, index, light, upload, selection);
+    if (now.shone && !shoneBefore && log.budget.Admit(lights.PublishedSeconds(), "spell light candidates"))
+        VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: onset %.3f s after first sight",
                      static_cast<unsigned>(model), lights.PublishedFrame(), lights.PublishedSeconds(),
-                     engine::LocalLightSelectionName(selection), unitReach, kSpellLightMinReach);
-    else
-        VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: candidate rejected, %s", static_cast<unsigned>(model),
-                     lights.PublishedFrame(), lights.PublishedSeconds(), engine::LocalLightSelectionName(selection));
+                     lights.PublishedSeconds() - lights.FirstSeenSeconds(model));
 }
 
 GlowTravel TravelOf(const SpellGlow& merged, float frameSeconds)
@@ -537,8 +703,15 @@ SpellGlowShape ShapeOfSpellGlow(const SpellGlow& merged, float frameSeconds)
     }
     shape.extent = std::sqrt(extentSquared);
     const GlowTravel travel = TravelOf(merged, frameSeconds);
+    float anchor[3];
+    if (Anchored(merged))
+        AnchorOf(merged, anchor);
     if (!(travel.lead > 0.0f))
+    {
+        if (Anchored(merged))
+            std::memcpy(shape.position, anchor, sizeof(anchor));
         return shape;
+    }
     float originAhead = 0.0f;
     float boundsAhead = 0.0f;
     for (int axis = 0; axis < 3; ++axis)
@@ -550,15 +723,12 @@ SpellGlowShape ShapeOfSpellGlow(const SpellGlow& merged, float frameSeconds)
     const float trailLag = std::clamp(originAhead, 0.0f, boundsAhead);
     const float headExtent = std::min(shape.extent, (boundsAhead - trailLag) / kAxisShareOfRadius);
     for (int axis = 0; axis < 3; ++axis)
-        shape.position[axis] += travel.lead * (travel.direction[axis] * trailLag + travel.step[axis]);
+        shape.position[axis] = Anchored(merged)
+                                   ? anchor[axis] + travel.lead * travel.step[axis]
+                                   : shape.position[axis] +
+                                         travel.lead * (travel.direction[axis] * trailLag + travel.step[axis]);
     shape.extent += travel.lead * (headExtent - shape.extent);
     return shape;
-}
-
-float SpellLightPower(float extent)
-{
-    const float size = std::clamp(extent / kSpellGlowFullPowerExtent, 0.0f, 1.0f);
-    return kSpellLightSmallestPower + (1.0f - kSpellLightSmallestPower) * size;
 }
 
 namespace engine
@@ -662,11 +832,7 @@ uint32_t AddSpellLights(LocalLightInputs& out, const SpellLightCollector& lights
         if (selection == LocalLightSelection::Selected)
             ++added;
         if (logged)
-            NoteSpellSelection(lights, lights.Model(i), selection,
-                               selection == LocalLightSelection::TooSmall
-                                   ? SpellLightReachAtUnitIntensity(light, upload)
-                                   : 0.0f,
-                               seen, seenCount);
+            NoteSpellSelection(lights, i, light, upload, selection, seen, seenCount);
     }
     if (logged)
     {
@@ -683,18 +849,38 @@ void SpellLightCollector::UseTextureTints(TextureTintReader reader)
     m_tintCount = 0;
 }
 
+void SpellLightCollector::ReadTint(CachedTint& cached, uint32_t stamp)
+{
+    cached.stamp = stamp;
+    cached.known = m_tintReader(cached.texture, cached.alphaWeighted, cached.tint);
+}
+
 const SpellLightCollector::CachedTint& SpellLightCollector::CachedTintFor(const SpellGlow& glow)
 {
+    const uint32_t stamp = engine::DeviceTextureStamp(glow.texture);
     for (uint32_t i = 0; i < m_tintCount; ++i)
-        if (m_tints[i].texture == glow.texture && m_tints[i].alphaWeighted == glow.textureAlphaWeighted)
-            return m_tints[i];
+    {
+        CachedTint& cached = m_tints[i];
+        if (cached.texture != glow.texture || cached.alphaWeighted != glow.textureAlphaWeighted)
+            continue;
+        if (cached.stamp != stamp)
+        {
+            const CachedTint was = cached;
+            ReadTint(cached, stamp);
+            if (LogEnabled(LogLevel::Debug) && m_log.Admit(m_publishedSeconds, "spell models"))
+                VF_LOG_DEBUG("texture %08X: read again, the client created a texture at its address (was %.2f %.2f "
+                             "%.2f)",
+                             static_cast<unsigned>(glow.texture), was.tint[0], was.tint[1], was.tint[2]);
+        }
+        return cached;
+    }
     if (m_tintCount == kSpellTintCacheEntries)
         m_tintCount = 0;
     CachedTint& cached = m_tints[m_tintCount++];
     cached = CachedTint{};
     cached.texture = glow.texture;
     cached.alphaWeighted = glow.textureAlphaWeighted;
-    cached.known = m_tintReader(glow.texture, glow.textureAlphaWeighted, cached.tint);
+    ReadTint(cached, stamp);
     return cached;
 }
 
@@ -706,7 +892,10 @@ void SpellLightCollector::Tint(SpellGlow& glow)
     if (!cached.known)
         return;
     for (int channel = 0; channel < 3; ++channel)
+    {
         glow.color[channel] *= cached.tint[channel];
+        glow.tint[channel] = cached.tint[channel];
+    }
 }
 
 void SpellLightCollector::Add(const SpellGlow& observed)
@@ -748,6 +937,42 @@ void SpellLightCollector::LogDetail(const SpellGlow& glow, const char* event)
     VF_LOG_DEBUG("spell model %08X, frame %u at %.3f s: %s, strength %.3f, extent %.2f yd, reach %.1f yd, lead %.2f",
                  static_cast<unsigned>(glow.model), m_publishedFrames, m_publishedSeconds, event, glow.strength,
                  shape.extent, reach, TravelOf(glow, m_frameSeconds).lead);
+    LogPlacement(glow, shape);
+}
+
+void SpellLightCollector::LogPlacement(const SpellGlow& glow, const SpellGlowShape& shape)
+{
+    const float originWeight = glow.originWeight > 0.0f ? glow.originWeight : 1.0f;
+    float player[3] = {};
+    engine::ReadActivePlayerPosition(player);
+    float authored[3] = {};
+    if (Anchored(glow))
+        AnchorOf(glow, authored);
+    VF_LOG_DEBUG("  placed at %.2f %.2f %.2f, bounds %.2f %.2f %.2f to %.2f %.2f %.2f, emitter origin mean "
+                 "%.2f %.2f %.2f (weight %.3f), authored centre %.2f %.2f %.2f (weight %.3f), player %.2f %.2f %.2f",
+                 shape.position[0], shape.position[1], shape.position[2], glow.boundsMin[0], glow.boundsMin[1],
+                 glow.boundsMin[2], glow.boundsMax[0], glow.boundsMax[1], glow.boundsMax[2],
+                 glow.origin[0] / originWeight, glow.origin[1] / originWeight, glow.origin[2] / originWeight,
+                 glow.originWeight, authored[0], authored[1], authored[2], glow.anchorWeight, player[0], player[1],
+                 player[2]);
+}
+
+void SpellLightCollector::LogIdentity(const SpellGlow& glow)
+{
+    if (!m_log.Admit(m_publishedSeconds, "spell models"))
+        return;
+    char name[kSpellModelNameLogChars];
+    CopyModelName(glow.fileName, name, sizeof(name));
+    VF_LOG_DEBUG("spell model %08X: %s, anchor %s, attached %d", static_cast<unsigned>(glow.model), name,
+                 Anchored(glow) ? "authored" : "union", glow.attached ? 1 : 0);
+}
+
+double SpellLightCollector::FirstSeenSeconds(uintptr_t model) const
+{
+    for (uint32_t i = 0; i < m_loggedCount; ++i)
+        if (m_logged[i].model == model)
+            return m_logged[i].firstSeconds;
+    return m_publishedSeconds;
 }
 
 void SpellLightCollector::LogPublishedModels()
@@ -760,9 +985,12 @@ void SpellLightCollector::LogPublishedModels()
         const LoggedModel* known = nullptr;
         for (uint32_t j = 0; j < m_loggedCount && !known; ++j)
             known = m_logged[j].model == glow.model ? &m_logged[j] : nullptr;
-        LoggedModel model = known ? *known : LoggedModel{glow.model, m_publishedSeconds};
+        LoggedModel model = known ? *known : LoggedModel{glow.model, m_publishedSeconds, m_publishedSeconds};
         if (!known)
+        {
+            LogIdentity(glow);
             LogDetail(glow, "first seen");
+        }
         else if (m_publishedSeconds - model.detailSeconds >= kSpellLightDetailLogSeconds)
         {
             LogDetail(glow, "drawn");
@@ -799,10 +1027,9 @@ bool SpellLightCollector::Light(uint32_t index, float intensity, LocalPointLight
     LocalPointLight light;
     const SpellGlowShape shape = ShapeOfSpellGlow(glow, m_frameSeconds);
     std::memcpy(light.position, shape.position, sizeof(light.position));
-    const float brightness =
-        std::min(glow.strength, 1.0f) * SpellLightPower(shape.extent) * intensity / glow.strength;
     for (int channel = 0; channel < 3; ++channel)
-        light.color[channel] = glow.color[channel] * brightness;
+        light.color[channel] = glow.color[channel] * intensity / glow.strength;
+    light.linearWeight = std::min(glow.strength, 1.0f);
     const float reach =
         std::min(kSpellLightBaseReach + kSpellLightReachPerExtent * shape.extent, kSpellLightMaxReach);
     light.attenuation[0] = 1.0f;

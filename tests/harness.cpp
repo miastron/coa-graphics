@@ -20,6 +20,7 @@
 #include "local_light_stabiliser.h"
 #include "log.h"
 #include "msaa_depth.h"
+#include "spell_grass_shadow.h"
 #include "spell_lights.h"
 #include "surface_light_area.h"
 #include "texture_filtering.h"
@@ -151,6 +152,12 @@ extern "C" __declspec(dllimport) void __cdecl vf_test_force_fog_params(const Fog
 extern "C" __declspec(dllimport) void __cdecl vf_test_keep_surface_lights_in_target(int);
 extern "C" __declspec(dllimport) void __cdecl vf_test_light_surfaces_over_the_whole_view(int);
 extern "C" __declspec(dllimport) void __cdecl vf_test_take_god_rays_from_target(int);
+extern "C" __declspec(dllimport) float __cdecl vf_test_lift_spell_shadow_trace(float);
+extern "C" __declspec(dllimport) void __cdecl vf_test_spell_grass_casters(const float*, unsigned);
+extern "C" __declspec(dllimport) unsigned __cdecl vf_test_spell_grass_map_size(unsigned);
+extern "C" __declspec(dllimport) unsigned __cdecl vf_test_read_spell_grass_map(float*, unsigned);
+extern "C" __declspec(dllimport) void __cdecl vf_test_hook_spell_shadow_units(const WaterContact*, unsigned);
+extern "C" __declspec(dllimport) unsigned __cdecl vf_test_hook_spell_shadow_unit_reads();
 extern "C" __declspec(dllimport) void __cdecl vf_test_fail_water_mask_uploads(int);
 extern "C" __declspec(dllimport) int __cdecl vf_test_water_masks_uploaded(int*);
 extern "C" __declspec(dllimport) void __cdecl vf_test_force_water_shading_variant(int);
@@ -459,7 +466,7 @@ Rgb SampleRgb(const Image& img, int cx, int cy, int radius)
 }
 
 constexpr DWORD kFogPassTextureStages = 11;
-constexpr UINT kFogPassPixelConstants = 105;
+constexpr UINT kFogPassPixelConstants = 125;
 
 struct Sentinel
 {
@@ -3156,6 +3163,7 @@ void CheckLogRefusesASecondWriter()
 #include "surface_light_area_checks.h"
 #include "surface_light_checks.h"
 #include "spell_surface_checks.h"
+#include "spell_shadow_checks.h"
 #include "target_arrow_checks.h"
 
 void CheckFirstColumnIsFogged(const Image& transmittance, const D3DVIEWPORT9& world)
@@ -3501,6 +3509,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(spell_light_checks::CheckSpellLights());
     RUN_GROUP(spell_slot_checks::CheckSpellSlots());
     RUN_GROUP(spell_light_checks::CheckTextureTintOnTheDevice(h.dev));
+    RUN_GROUP(spell_light_checks::CheckARecreatedTextureForgetsItsTint(h.dev));
     RUN_GROUP(target_arrow_checks::CheckTargetArrow());
     RUN_GROUP(target_arrow_checks::CheckTargetArrowOnTheDevice(h.dev));
     RUN_GROUP(client_light_stay_checks::CheckClientLightStay());
@@ -3973,6 +3982,34 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(spell_surface_checks::CheckTheLoggedShieldShowsPurpleOnGrassAndPaleGround(h, outDir));
     RUN_GROUP(spell_surface_checks::CheckASpellInTheLastUploadedSlotLightsAsInTheFirst(h, outDir));
     RUN_GROUP(spell_surface_checks::CheckSpellLightsInFogZeroKeepsTheGroundPoolOnly(h, outDir));
+    RUN_GROUP(spell_surface_checks::CheckADimSpellGlowLightsTheNightGround(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAWallBetweenTheCameraAndASpellShadowsTheGroundBeforeIt(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckABladeShadowFollowsTheBlade(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckBladesStillTakeTheSpellsLightWithShadows(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckALargeSpellsPoolEndsAtItsReach(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAFarBladeShadowHasNoStripes(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckALiftedTraceShadowsTheGroundBehindAFigureBesideALowShield(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckATallBlockerKeepsTheShadowOfItsUpperBody(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAGrassMapShadowsALoneBladeWithoutPixelSteps(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAGrassMapShadowsFarBlades(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAGrassMapLeavesTheFarSideOfTheLightLit(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAGrassMapShadowsASlope(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAGrassMapKeepsThinShadowsWhole(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckBladesStillTakeTheSpellsLightWithTheGrassMap(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAnEmptyGrassMapChangesNothing(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAWallShadowsWithTheGrassMapAndNoPixelSteps(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckASpellLightBelowTheTraceGateIsNotShadowed(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckTheTraceGateLeavesShadowsUnseenlyChanged(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAPersonsCapsuleShadowsABodyWideStripe(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckABossCapsuleShadowsAStripeAsWideAsItself(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAUnitsOwnFaceKeepsTheLightWithItsCapsule(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckTheCastersOwnCapsuleThrowsNoShadow(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckACasterBesideItsHandGlowThrowsNoShadow(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckAnOutOfReachOrFlatCapsuleChangesNothing(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckTheShadowUnitWalkKeepsDryUnits());
+    RUN_GROUP(spell_shadow_checks::CheckTheHookedUnitListShadowsTheGroundBehindAPerson(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckTheUnitGatherWaitsForShadowsAndASpellLight(h, outDir));
+    RUN_GROUP(spell_shadow_checks::CheckTheUnitGatherRunsOnceAFrame(h, outDir));
     RUN_GROUP(authored_noise::CheckRendererDrawsStormNoise(h));
     RUN_GROUP(authored_noise::CheckRendererDrawsLitStormNoise(h));
     RUN_GROUP(runtime_cost::CheckFrameSummaryLogsClassicExtras(h));
@@ -4572,6 +4609,8 @@ int wmain(int argc, wchar_t** argv)
         return RunPerformance(samples, performance_scene::MeasureCases);
     if (scene == L"spell-light-cost")
         return RunPerformance(samples, performance_scene::MeasureSpellLightCost);
+    if (scene == L"spell-shadow-cost")
+        return RunPerformance(samples, performance_scene::MeasureSpellShadowCost);
     if (scene == L"upsample-paths")
         return RunPerformance(samples, [&](Harness& h) { return performance_scene::ShowUpsamplePaths(h, out); });
     if (scene == L"ripples")
@@ -4589,7 +4628,7 @@ int wmain(int argc, wchar_t** argv)
     if (!scene.empty())
     {
         std::printf("unknown scene %ls (known: copy-cost, cpu, harbour, performance, ripples, "
-                    "spell-light-cost, transfer, transfer-fog, upsample-paths, water-performance)\n",
+                    "spell-light-cost, spell-shadow-cost, transfer, transfer-fog, upsample-paths, water-performance)\n",
                     scene.c_str());
         return 2;
     }

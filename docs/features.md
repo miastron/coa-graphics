@@ -26,8 +26,8 @@
   [Spell slots of their own](spell-lights.md)). Only `SpellLightIntensity` scales them: `LocalLightIntensity` and the
   region values are the lamps' alone, so a spell keeps its brightness, reach and glow when the lamps are turned down,
   and glows with the fog gain below alone. A flying spell's light sits at its emitters, one frame's travel ahead, rather
-  than at the centre of the trail behind it, and the trail neither widens nor brightens it; a small glow shines at half
-  the power of a large one.
+  than at the centre of the trail behind it, and the trail does not widen it; a larger glow reaches further, not
+  brighter.
 - **Lights on surfaces** (`SurfaceLights` for lamps, `SpellSurfaceLights` for spells): the eight lights also light the
   opaque world around them, before the fog composite, from the depth buffer and without shadows of their own. Ground
   the client's shadow maps shade (`WorldShadows`) takes the light of its unshaded albedo, so a light fills the shadow.

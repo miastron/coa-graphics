@@ -48,6 +48,8 @@ const IntSetting kIntSettings[] = {
     {"OutlandClassicFog", &Config::outlandClassicFog, 0, 1},
     {"NorthrendClassicFog", &Config::northrendClassicFog, 0, 1},
     {"SpellLightSlots", &Config::spellLightSlots, 0, static_cast<int>(kMaxSpellLights)},
+    {"SpellShadowPixelSteps", &Config::spellShadowPixelSteps, 0, 64},
+    {"SpellShadowSpacedTaps", &Config::spellShadowSpacedTaps, 1, 12},
 };
 
 const IntSetting kLookIntSettings[] = {
@@ -129,6 +131,7 @@ const BoolSetting kBoolSettings[] = {
     {"ClassicNoise", &Config::classicNoise},       {"TransparentFog", &Config::transparentFog},
     {"SpellLights", &Config::spellLights},           {"LightsFollowObjects", &Config::lightsFollowObjects},
     {"DecodeLightColours", &Config::decodeLightColours}, {"SpellLightsInFog", &Config::spellLightsInFog},
+    {"SpellLightShadows", &Config::spellLightShadows},
     {"LightShafts", &Config::lightShafts},           {"WorldShadows", &Config::worldShadows},
 };
 

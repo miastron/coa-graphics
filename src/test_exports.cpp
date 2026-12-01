@@ -14,6 +14,7 @@
 #include "noise_volume.h"
 #include "overlay.h"
 #include "renderer.h"
+#include "spell_grass_shadow.h"
 #include "spell_lights.h"
 #include "texture_tint.h"
 #include "transparent_fog.h"
@@ -22,7 +23,9 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 extern "C" IDirect3D9* __cdecl vf_test_wrap_direct3d9(Direct3DCreate9Fn realCreate, UINT sdkVersion)
 {
@@ -422,6 +425,11 @@ extern "C" void __cdecl vf_test_take_god_rays_from_target(int fromTarget)
     TakeGodRaysFromTheTarget(fromTarget != 0);
 }
 
+extern "C" float __cdecl vf_test_lift_spell_shadow_trace(float yards)
+{
+    return LiftSpellShadowTrace(yards);
+}
+
 extern "C" void __cdecl vf_test_force_fog_params(const FogParams* fog)
 {
     ForceFogParams(fog);
@@ -651,4 +659,34 @@ extern "C" int __cdecl vf_test_forever_look_guards(engine::CodeRange* ranges, in
 extern "C" void __cdecl vf_test_forever_look_status(ForeverLookStatus* status)
 {
     *status = LastForeverLookStatus();
+}
+
+extern "C" void __cdecl vf_test_spell_grass_casters(const float* positions, unsigned vertexCount)
+{
+    UseSpellGrassCasters(positions, vertexCount);
+}
+
+extern "C" unsigned __cdecl vf_test_spell_grass_map_size(unsigned size)
+{
+    return UseSpellGrassMapSize(size);
+}
+
+extern "C" unsigned __cdecl vf_test_read_spell_grass_map(float* texels, unsigned capacity)
+{
+    std::vector<float> read;
+    UINT size = 0;
+    if (!ReadLastSpellGrassMap(read, size) || read.size() > capacity)
+        return 0;
+    std::copy(read.begin(), read.end(), texels);
+    return size;
+}
+
+extern "C" void __cdecl vf_test_hook_spell_shadow_units(const WaterContact* units, unsigned count)
+{
+    UseTestSpellShadowUnits(units, count);
+}
+
+extern "C" unsigned __cdecl vf_test_hook_spell_shadow_unit_reads()
+{
+    return TestSpellShadowUnitReads();
 }

@@ -9,10 +9,10 @@ namespace
 {
 constexpr float kMillisecondsPerSecond = 1000.0f;
 
-constexpr const char* kSpanNames[] = {"frame begin",     "frame end",       "fog render", "tree sway",
-                                      "unit walk",       "water contacts",  "light walk", "light table",
-                                      "grass constants", "grass chunks",    "grass hooks", "grass draw",
-                                      "grass copy draws"};
+constexpr const char* kSpanNames[] = {"frame begin",     "frame end",          "fog render",   "tree sway",
+                                      "unit walk",       "water contacts",     "spell shadow units",
+                                      "light walk",      "light table",        "grass constants",
+                                      "grass chunks",    "grass hooks",        "grass draw",   "grass copy draws"};
 static_assert(sizeof(kSpanNames) / sizeof(kSpanNames[0]) == CpuProfile::kSpanCount,
               "every span has a name in the log line");
 }

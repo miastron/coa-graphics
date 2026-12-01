@@ -1,5 +1,7 @@
 #include "texture_tint.h"
 
+#include "log.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -17,6 +19,8 @@ constexpr float kFourBits = 15.0f;
 constexpr float kByte = 255.0f;
 
 volatile uintptr_t g_textureInterface = 0;
+uint32_t g_deviceTextureStamps[kDeviceTextureStampSlots] = {};
+constexpr double kMillisecondsPerSecond = 1000.0;
 
 struct TexelSum
 {
@@ -234,6 +238,27 @@ UINT TintLevel(IDirect3DTexture9* texture)
     return chosen;
 }
 
+uint32_t StampSlot(uintptr_t texture)
+{
+    return (static_cast<uint32_t>(texture) * kFibonacciHashMultiplier) >> kDeviceTextureStampShift;
+}
+
+LogLineBudget& TintLog()
+{
+    static LogLineBudget budget{kTextureTintLogLinesPerWindow, kTextureTintLogWindowSeconds};
+    return budget;
+}
+
+void LogTint(const IDirect3DTexture9* texture, const D3DSURFACE_DESC& desc, const float tint[3])
+{
+    if (!LogEnabled(LogLevel::Debug) ||
+        !TintLog().Admit(static_cast<double>(GetTickCount64()) / kMillisecondsPerSecond, "texture tints"))
+        return;
+    VF_LOG_DEBUG("texture %08X: tint %.2f %.2f %.2f (fmt %u %ux%u)",
+                 static_cast<unsigned>(reinterpret_cast<uintptr_t>(texture)), tint[0], tint[1], tint[2],
+                 static_cast<unsigned>(desc.Format), desc.Width, desc.Height);
+}
+
 bool LockedTint(IDirect3DTexture9* texture, bool alphaWeighted, float tint[3])
 {
     const UINT level = TintLevel(texture);
@@ -247,6 +272,8 @@ bool LockedTint(IDirect3DTexture9* texture, bool alphaWeighted, float tint[3])
     const bool known = engine::AverageTexelTint(desc.Format, static_cast<const unsigned char*>(locked.pBits),
                                                 locked.Pitch, desc.Width, desc.Height, alphaWeighted, tint);
     texture->UnlockRect(level);
+    if (known)
+        LogTint(texture, desc, tint);
     return known;
 }
 
@@ -286,8 +313,16 @@ bool AverageTexelTint(D3DFORMAT format, const unsigned char* bits, int pitch, ui
 
 void RememberDeviceTexture(const void* texture)
 {
-    if (texture && !g_textureInterface)
+    if (!texture)
+        return;
+    if (!g_textureInterface)
         g_textureInterface = *static_cast<const uintptr_t*>(texture);
+    ++g_deviceTextureStamps[StampSlot(reinterpret_cast<uintptr_t>(texture))];
+}
+
+uint32_t DeviceTextureStamp(uintptr_t texture)
+{
+    return g_deviceTextureStamps[StampSlot(texture)];
 }
 
 bool TextureTint(uintptr_t texture, bool alphaWeighted, float tint[3])

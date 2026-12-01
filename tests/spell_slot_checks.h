@@ -43,6 +43,11 @@ constexpr uintptr_t kFirstStreamSpellId = 500;
 constexpr float kStreamPeakStep = 2.0f;
 constexpr uint32_t kLoweredSlots = 2;
 constexpr uintptr_t kFirstRisingSpellId = 600;
+constexpr uintptr_t kWaitingSpellId = 700;
+constexpr float kWaitingSpellDistance = 3.5f;
+constexpr int kAbsentSeatLitCaptures = 4;
+constexpr float kAbsentHolderLastWeight = 0.2f;
+constexpr float kAbsentHolderSteepestStep = 0.2f;
 
 PointLightUpload UploadWithSlots(uint32_t slots)
 {
@@ -612,6 +617,64 @@ void CheckLoweredSlotsKeepTheStrongestSeatedSpells()
           "uploaded at full strength in every frame, whatever order the spells first appeared in");
 }
 
+struct AbsentHolder
+{
+    int newcomerLit = -1;
+    int holderGone = -1;
+    float holderLastWeight = -1.0f;
+    float steepestStep = 0.0f;
+    bool holderCameBack = false;
+    uint32_t mostSpells = 0;
+};
+
+AbsentHolder SeatAWaitingSpellAfterAnAbsence()
+{
+    SeatRun run(kSpellLightsSeatOverFadingLights, true);
+    std::vector<LocalPointLight> spells = SeatSpells(kDefaultSpellLightSlots);
+    spells.push_back(SeatSpell(kWaitingSpellId, kWaitingSpellDistance));
+    for (int i = 0; i < kFullStrengthFrames; ++i)
+        run.Step(spells);
+    const uintptr_t holderId = kFirstSeatSpellId + 1;
+    spells.erase(spells.begin() + 1);
+    AbsentHolder result;
+    float previous = 1.0f;
+    for (int capture = 1; capture <= kWatchedFrames; ++capture)
+    {
+        const LocalLightInputs inputs = run.Step(spells);
+        const float newcomer = WeightOf(inputs, kWaitingSpellId);
+        const float holder = WeightOf(inputs, holderId);
+        if (newcomer > 0.0f && result.newcomerLit < 0)
+            result.newcomerLit = capture;
+        if (holder >= 0.0f)
+        {
+            result.holderCameBack = result.holderCameBack || result.holderGone >= 0;
+            result.steepestStep = std::max(result.steepestStep, previous - holder);
+            result.holderLastWeight = holder;
+            previous = holder;
+        }
+        else if (result.holderGone < 0)
+            result.holderGone = capture;
+        result.mostSpells = std::max(result.mostSpells, inputs.spellLightCount);
+    }
+    return result;
+}
+
+void CheckAnAbsentSpellFreesItsSeatAfterItsBriefMiss()
+{
+    const AbsentHolder absent = SeatAWaitingSpellAfterAnAbsence();
+    std::printf("     a seat holder absent with a weaker spell waiting: the waiting spell lit %d captures after the "
+                "holder's last, the holder last uploaded at weight %.3f, gone after %d, steepest fade step %.3f, at "
+                "most %u spells uploaded\n",
+                absent.newcomerLit, absent.holderLastWeight, absent.holderGone, absent.steepestStep,
+                absent.mostSpells);
+    Check(absent.newcomerLit > 0 && absent.newcomerLit <= kAbsentSeatLitCaptures && absent.holderGone > 0 &&
+              absent.holderGone <= kSpellGoneFrames && absent.holderLastWeight < kAbsentHolderLastWeight &&
+              absent.steepestStep < kAbsentHolderSteepestStep && !absent.holderCameBack &&
+              absent.mostSpells == kDefaultSpellLightSlots + 1,
+          "a seated spell light absent past its brief miss frees its seat: a weaker spell waiting for a seat is lit "
+          "within four captures of the holder's last, while the absent light fades out smoothly in a spare slot");
+}
+
 void CheckSpellSlots()
 {
     CheckTheLightOnTheCharacterOutranksTheSameLightTenYardsAway();
@@ -623,5 +686,6 @@ void CheckSpellSlots()
     CheckAStrongerSpellTakesASeatOverAFadingLight();
     CheckAStreamOfStrongerSpellsSwapsOneForOne();
     CheckLoweredSlotsKeepTheStrongestSeatedSpells();
+    CheckAnAbsentSpellFreesItsSeatAfterItsBriefMiss();
 }
 }
