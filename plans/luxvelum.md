@@ -153,3 +153,10 @@ The renames, the release workflow and the data and log folder moves (84b27ff, de
 the INI takeover (5271c81, db47c53, ea0d3d0), 8092ab3 and 080d8d6 (a loader that can load the DLL late; our proxy
 imports it statically), ae9b6ef (a test for a shader family we do not have), halo occlusion (removed upstream in
 51a748b), and 0615f93's map-id read (ours, `DayNight::s_mapId`, is better).
+
+## Reforged round (2026-12-03)
+
+- Water reflections: b9e7c8f, 628b558, 32c0748, af756ee, 6e43629, 3d9d630 as one net port (`WaterReflectionWaviness`
+  0.35; march stops and fades at every screen edge, ignores geometry nearer than the water, falls back to the scene
+  before the sky gradient). b9e7c8f's thickness-margin fade and our vertical-only fade are gone, as upstream; our
+  segmented reflection fog stays.

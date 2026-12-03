@@ -485,6 +485,9 @@ bool DrawWater(Config& c)
                       "Small waves washing in and out at the waterline, 0 = a still waterline");
     changed |= Slider(c, &Config::waterReflections, "Reflections", "%.2f",
                       "Reflections of the sky and the scene, 0 = none");
+    changed |= Slider(c, &Config::waterReflectionWaviness, "Reflection waviness", "%.2f",
+                      "How much the waves bend the reflections, without changing the waves themselves: lower is "
+                      "calmer and clearer, 0 = a mirror even on rough water, 1 = every wave bends them");
     changed |= Slider(c, &Config::waterSpecular, "Sun highlight", "%.2f",
                       "Highlight of the sun or moon on the water, 0 = none");
     changed |= Slider(c, &Config::waterClarity, "Clarity", "%.2f",

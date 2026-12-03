@@ -109,6 +109,7 @@ struct Config
     float waterShoreFoam = 1.0f;
     float waterShoreWaves = 1.0f;
     float waterReflections = 1.0f;
+    float waterReflectionWaviness = 0.35f;
     float waterSpecular = 1.0f;
     float waterClarity = 1.0f;
     float waterZoneColors = 0.5f;

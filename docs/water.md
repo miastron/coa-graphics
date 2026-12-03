@@ -20,6 +20,14 @@ state per tile. The shading ports Forever's deferred water pass: Beer–Lambert 
 in-scattering, the EnvBRDF reflection weight, and foam compositing. Its unknown sun lookup table is replaced by a GGX
 lobe, and its reflection probe by a screen-space march against the pre-water copies.
 
+The march (LuxVelum `b9e7c8f`–`3d9d630`) follows the wave slope scaled by `WaterReflectionWaviness` (0.35; Fresnel,
+roughness and the glint keep the full normal), so rough water does not alternate between scene and sky per pixel. It
+stops at every screen edge, and every screen colour fades into the sky gradient over the outer 15% of the screen.
+Geometry nearer than 0.9 of the water's depth is neither a hit nor an occluder, in the march and its refinement, so
+the own character does not show in the water behind it. A ray without a hit takes the scene where it first went
+behind reflectable geometry, else the last reflectable step; the sky gradient is left to rays turning toward the
+camera. Hits fade as the ray turns parallel to the screen.
+
 Since the fog is drawn after the water, each reflection carries the fog along its reflected path. The fog layers are
 integrated analytically over eight segments spaced like the march's steps, and composited front to back. So dark near
 fog hides bright distant fog in a reflection, as it does on the sky. (One layer-weighted average over the whole path

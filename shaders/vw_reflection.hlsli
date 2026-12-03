@@ -9,6 +9,11 @@ float3 ReflectedDirection(float3 V, float3 N)
     return float3(r.xy, abs(r.z));
 }
 
+float3 ReflectionRayNormal(float2 slope)
+{
+    return normalize(float3(-slope * ReflectionWaviness(), 1));
+}
+
 float3 SkyColour(float elevation)
 {
     float3 colour = lerp(cSkyHorizon.rgb, cSkyLowerBand.rgb, smoothstep(0, kSkyLowerBandElevation, elevation));
@@ -25,9 +30,10 @@ static const float kMinInverseViewZ = 1e-8;
 static const float kMinScreenStep = 1e-6;
 static const float kReflectionThicknessYards = 1.5;
 static const float kReflectionRelativeThickness = 0.05;
-static const float kVerticalFadeStart = 0.9;
-static const float kVerticalFadeRate = 10;
 static const float kNoReflectionHit = 2;
+static const float kAwayFromCameraFadeEnd = 0.1;
+static const float kEdgeFadeWidth = 0.15;
+static const float kOccluderBeyondWaterFraction = 0.9;
 
 struct ReflectionRay
 {
@@ -57,18 +63,42 @@ float2 RayUv(ReflectionRay ray, float s)
     return CopyUv(lerp(ray.startPixel, ray.vanishingPixel, s));
 }
 
-float OnScreenExtent(ReflectionRay ray)
+float AxisExtent(float start, float rise, float low, float high)
 {
-    float rise = ray.vanishingPixel.y - ray.startPixel.y;
-    float top = ViewportOrigin().y;
-    float bottom = top + ViewportSize().y;
-    float limit = rise < 0 ? (top - ray.startPixel.y) / rise : (bottom - ray.startPixel.y) / max(rise, kMinScreenStep);
-    return saturate(limit);
+    return rise < 0 ? (low - start) / rise : (high - start) / max(rise, kMinScreenStep);
 }
 
-bool RayBehindScene(ReflectionRay ray, float s)
+float OnScreenExtent(ReflectionRay ray)
 {
-    return RayViewZ(ray, s) > CopiedViewDepth(sSceneDepth, RayUv(ray, s));
+    float2 rise = ray.vanishingPixel - ray.startPixel;
+    float2 low = ViewportOrigin();
+    float2 high = low + ViewportSize();
+    float horizontal = AxisExtent(ray.startPixel.x, rise.x, low.x, high.x);
+    float vertical = AxisExtent(ray.startPixel.y, rise.y, low.y, high.y);
+    return saturate(min(horizontal, vertical));
+}
+
+float ScreenEdgeFade(float2 uv)
+{
+    float2 edgeDistance = min(uv, 1 - uv);
+    return smoothstep(0, kEdgeFadeWidth, min(edgeDistance.x, edgeDistance.y));
+}
+
+float NearestReflectedViewZ(WaterPixel w)
+{
+    return kOccluderBeyondWaterFraction * w.waterZ;
+}
+
+bool RayBehindReflectableScene(ReflectionRay ray, float s, float nearestReflectedZ)
+{
+    float sceneZ = CopiedViewDepth(sSceneDepth, RayUv(ray, s));
+    return RayViewZ(ray, s) > sceneZ && sceneZ > nearestReflectedZ;
+}
+
+float4 ScreenReflectionAt(ReflectionRay ray, float s, float weight, out float2 hitUv)
+{
+    hitUv = RayUv(ray, s);
+    return float4(GammaToLinear(tex2Dlod(sSceneColour, float4(hitUv, 0, 0)).rgb), weight * ScreenEdgeFade(hitUv));
 }
 
 float4 TraceScreenReflection(WaterPixel w, float2 pixel, float3 R, out float2 hitUv)
@@ -82,9 +112,12 @@ float4 TraceScreenReflection(WaterPixel w, float2 pixel, float3 R, out float2 hi
     ray.vanishingPixel = ViewDirectionToPixel(viewDirection);
     ray.startInverseZ = 1 / w.waterZ;
     float extent = OnScreenExtent(ray);
+    float nearestReflectedZ = NearestReflectedViewZ(w);
     float previous = 0;
     float front = 0;
     float behind = kNoReflectionHit;
+    float hidden = kNoReflectionHit;
+    float lastReflectable = kNoReflectionHit;
     [loop] for (int step = 1; step <= kReflectionSteps; ++step)
     {
         [branch] if (behind == kNoReflectionHit)
@@ -92,25 +125,31 @@ float4 TraceScreenReflection(WaterPixel w, float2 pixel, float3 R, out float2 hi
             float s = extent * step / kReflectionSteps;
             float sceneZ = CopiedViewDepth(sSceneDepth, RayUv(ray, s));
             float thickness = max(kReflectionThicknessYards, sceneZ * kReflectionRelativeThickness);
-            bool crossed = RayViewZ(ray, s) > sceneZ && RayViewZ(ray, previous) < sceneZ + thickness;
+            bool reflectable = sceneZ > nearestReflectedZ;
+            bool beyond = RayViewZ(ray, s) > sceneZ && reflectable;
+            bool crossed = beyond && RayViewZ(ray, previous) < sceneZ + thickness;
+            hidden = beyond && hidden == kNoReflectionHit ? s : hidden;
+            lastReflectable = reflectable ? s : lastReflectable;
             front = crossed ? previous : front;
             behind = crossed ? s : behind;
             previous = s;
         }
     }
+    float weight = smoothstep(kMinReflectionViewZ, kAwayFromCameraFadeEnd, viewDirection.z);
     [branch] if (behind == kNoReflectionHit)
-        return 0;
+    {
+        [branch] if (hidden == kNoReflectionHit && lastReflectable == kNoReflectionHit)
+            return 0;
+        return ScreenReflectionAt(ray, hidden == kNoReflectionHit ? lastReflectable : hidden, weight, hitUv);
+    }
     [loop] for (int refinement = 0; refinement < kReflectionRefinements; ++refinement)
     {
         float middle = 0.5 * (front + behind);
-        bool middleBehind = RayBehindScene(ray, middle);
+        bool middleBehind = RayBehindReflectableScene(ray, middle, nearestReflectedZ);
         front = middleBehind ? front : middle;
         behind = middleBehind ? middle : behind;
     }
-    float2 uv = RayUv(ray, behind);
-    hitUv = uv;
-    float fade = saturate(1 - saturate((max(uv.y, 1 - uv.y) - kVerticalFadeStart) * kVerticalFadeRate));
-    return float4(GammaToLinear(tex2Dlod(sSceneColour, float4(uv, 0, 0)).rgb), fade);
+    return ScreenReflectionAt(ray, behind, weight, hitUv);
 }
 #else
 float4 TraceScreenReflection(WaterPixel w, float2 pixel, float3 R, out float2 hitUv)

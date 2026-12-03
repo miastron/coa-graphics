@@ -117,6 +117,7 @@ const FloatSetting kWaterFloatSettings[] = {
     {"WaterShoreFoam", &Config::waterShoreFoam, 0.0f, 2.0f},
     {"WaterShoreWaves", &Config::waterShoreWaves, 0.0f, 2.0f},
     {"WaterReflections", &Config::waterReflections, 0.0f, 2.0f},
+    {"WaterReflectionWaviness", &Config::waterReflectionWaviness, 0.0f, 1.0f},
     {"WaterSpecular", &Config::waterSpecular, 0.0f, 4.0f},
     {"WaterClarity", &Config::waterClarity, 0.25f, 4.0f},
     {"WaterZoneColors", &Config::waterZoneColors, 0.0f, 1.0f},
