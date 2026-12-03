@@ -61,6 +61,10 @@ Grasswind extension are not needed and must not be loaded at the same time.
   with one source, `mova`, a `loop` and relative constant addressing, which vs_3_0 assembles and vs_2_0 does not: on a
   client that runs the vs_2_0 grass shaders the grass stays still and the log says so. The harness assembles the block
   into all three stock vs_3_0 shaders.
+  Where the assembler refuses the disassembly (Wine's `D3DAssemble` fails on floats the disassembler writes with an
+  exponent, with `Unexpected input e` and a bison syntax error), the log names the refusal and the source line it
+  points at, and the shader is assembled once more with every float written as a plain decimal. The harness
+  injects both halves of that behaviour through a fake compiler; Wine itself was not run.
 - **The motion block.** The vertex's world position is its view position rotated back by `c0` to `c2` (the chunks are
   unrotated) plus the camera. Its bend weight is how far its texture row lies from its doodad's root row toward its tip
   row (see Per-doodad bend; `1 - v` when nothing is known of the doodad), with the lowest `GrassWindAnchor` share held

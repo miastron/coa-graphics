@@ -153,3 +153,7 @@ The renames, the release workflow and the data and log folder moves (84b27ff, de
 the INI takeover (5271c81, db47c53, ea0d3d0), 8092ab3 and 080d8d6 (a loader that can load the DLL late; our proxy
 imports it statically), ae9b6ef (a test for a shader family we do not have), halo occlusion (removed upstream in
 51a748b), and 0615f93's map-id read (ours, `DayNight::s_mapId`, is better).
+
+## Reforged round (2026-12-03)
+
+- Taken: 15da4ea (with 75759b1 and 4c34c9f, README only), the grass shader assembly retried with plain decimals under Wine. Our `Assembled` lives in `GrassShaderRewriter::Build`; the harness injects the refusal with a fake compiler instead of a process-wide fault.
