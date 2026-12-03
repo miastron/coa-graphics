@@ -160,3 +160,6 @@ imports it statically), ae9b6ef (a test for a shader family we do not have), hal
   0.35; march stops and fades at every screen edge, ignores geometry nearer than the water, falls back to the scene
   before the sky gradient). b9e7c8f's thickness-margin fade and our vertical-only fade are gone, as upstream; our
   segmented reflection fog stays.
+- Water glint: 4f44302, 2bf46cd, 54f0746, acf1eb2, ad7ba64, d10aa68 as one net port (`WaterMoonGlint` 1.5 and
+  `WaterGlintWidth` 4.15, capped at 10, as LuxVelum ships them; glint in the sun sprite's hue, fogged toward the sky,
+  widened sideways only, soft core). Not taken: LuxVelum's glint shadow term (cGlintShadow), which we do not have.

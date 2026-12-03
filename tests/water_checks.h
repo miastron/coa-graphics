@@ -59,6 +59,11 @@ constexpr int kShoreColourTolerance = 3;
 constexpr float kMaxShoreReflectionFraction = 0.02f;
 constexpr float kRoughTileAmplitude = 30000.0f;
 constexpr float kFullReflectionWaviness = 1.0f;
+constexpr float kGlintSunElevation = 0.1f;
+constexpr float kGlintVisibleLuma = 0.02f;
+constexpr float kMinGlintWidening = 1.5f;
+constexpr float kMaxGlintLengthening = 1.25f;
+constexpr double kMaxFoggedGlintFraction = 0.8;
 constexpr Vec3 kRoughReflectionEye = {95, -37, 2.5f};
 constexpr Vec3 kRoughReflectionTarget = {140, -37, 0};
 constexpr float kMaxCalmReflectionDepartureRatio = 0.75f;
@@ -2294,6 +2299,127 @@ FogParams DarkFogBeforeBrightDistantFog()
     return fog;
 }
 
+struct GlintShape
+{
+    double energy = 0.0;
+    UINT columns = 0;
+    UINT rows = 0;
+};
+
+GlintShape MeasureGlint(const Image& lit, const Image& unlit)
+{
+    GlintShape shape;
+    std::vector<bool> columns(lit.w, false);
+    std::vector<bool> rows(lit.h, false);
+    for (UINT y = 0; y < lit.h; ++y)
+        for (UINT x = 0; x < lit.w; ++x)
+        {
+            const float glint = lit.Luma(x, y) - unlit.Luma(x, y);
+            if (glint <= 0.0f)
+                continue;
+            shape.energy += glint;
+            if (glint >= kGlintVisibleLuma)
+                columns[x] = rows[y] = true;
+        }
+    shape.columns = static_cast<UINT>(std::count(columns.begin(), columns.end(), true));
+    shape.rows = static_cast<UINT>(std::count(rows.begin(), rows.end(), true));
+    return shape;
+}
+
+WaterView LowSunAheadView()
+{
+    WaterView view = DefaultWaterView();
+    const float horizontal = std::sqrt(1.0f - kGlintSunElevation * kGlintSunElevation);
+    view.in.toLight[0] = horizontal;
+    view.in.toLight[1] = 0.0f;
+    view.in.toLight[2] = kGlintSunElevation;
+    view.in.lightIsMoon = false;
+    return view;
+}
+
+Config GlintOnlyConfig(const Config& base)
+{
+    Config glint = WaterConfig(base);
+    glint.waterWaves = 0.0f;
+    glint.waterReflections = 0.0f;
+    glint.waterFoam = 0.0f;
+    glint.waterShoreFoam = 0.0f;
+    glint.waterShoreWaves = 0.0f;
+    glint.density = 0.0f;
+    return glint;
+}
+
+GlintShape RenderGlint(BasinClient& client, Config cfg, float width)
+{
+    WaterFrame frame;
+    cfg.waterSpecular = 0.0f;
+    vf_test_set_config(&cfg);
+    const WaterFrameResult unlit = client.Render(frame);
+    cfg.waterSpecular = 1.0f;
+    cfg.waterGlintWidth = width;
+    vf_test_set_config(&cfg);
+    const WaterFrameResult lit = client.Render(frame);
+    return unlit.began && lit.began ? MeasureGlint(lit.image, unlit.image) : GlintShape{};
+}
+
+void CheckGlintWidensSidewaysOnly(Harness& h, const Config& base)
+{
+    vf_test_disable_wave_simulation(1);
+    BasinClient client(h, LowSunAheadView());
+    const Config glint = GlintOnlyConfig(base);
+    const GlintShape narrow = RenderGlint(client, glint, 1.0f);
+    const GlintShape wide = RenderGlint(client, glint, Config().waterGlintWidth);
+    vf_test_disable_wave_simulation(0);
+    std::printf("     sun glint: %u columns by %u rows at WaterGlintWidth 1, %u by %u at %.2f\n", narrow.columns,
+                narrow.rows, wide.columns, wide.rows, Config().waterGlintWidth);
+    Check(narrow.columns > 0 && wide.columns >= narrow.columns * kMinGlintWidening &&
+              wide.rows <= narrow.rows * kMaxGlintLengthening,
+          "WaterGlintWidth widens the sun's glint across the view and leaves the streak's length alone");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
+}
+
+void CheckGlintFadesInFog(Harness& h, const Config& base)
+{
+    vf_test_disable_wave_simulation(1);
+    BasinClient client(h, LowSunAheadView());
+    Config glint = GlintOnlyConfig(base);
+    glint.exposure = 1.0f;
+    const GlintShape clear = RenderGlint(client, glint, Config().waterGlintWidth);
+    const FogParams layered = DarkFogBeforeBrightDistantFog();
+    vf_test_force_fog_params(&layered);
+    glint.density = 1.0f;
+    const GlintShape fogged = RenderGlint(client, glint, Config().waterGlintWidth);
+    vf_test_force_fog_params(nullptr);
+    vf_test_disable_wave_simulation(0);
+    std::printf("     sun glint energy %.1f in clear air, %.1f through fog toward the sun\n", clear.energy,
+                fogged.energy);
+    Check(clear.energy > 0.0 && fogged.energy < clear.energy * kMaxFoggedGlintFraction,
+          "the water's glint dims with the fog between the water and the sun, as the sky reflection does");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
+}
+
+void CheckGlintTakesTheSunSpriteHue(Harness& h, const Config& base)
+{
+    vf_test_disable_wave_simulation(1);
+    const WaterView view = LowSunAheadView();
+    WaterView otherSprite = view;
+    otherSprite.in.sunColor = kOtherSunColour;
+    BasinClient reference(h, view);
+    BasinClient sprite(h, otherSprite);
+    const Config glint = GlintOnlyConfig(base);
+    vf_test_set_config(&glint);
+    WaterFrame frame;
+    const WaterFrameResult a = reference.Render(frame);
+    const WaterFrameResult b = sprite.Render(frame);
+    vf_test_disable_wave_simulation(0);
+    Check(a.began && b.began && !SameImage(a.image, b.image),
+          "the sun's glint on the water takes the hue of the client's sun sprite colour (band 9)");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
+}
+
 void CheckSkyReflectionsLayerTheirFogInOrder(Harness& h, const Config& base)
 {
     const FogParams layered = DarkFogBeforeBrightDistantFog();
@@ -2432,8 +2558,9 @@ void CheckInteriorIgnoresSun(Harness& h, const Config& base)
 
 void CheckWaterFollowsTheDirectLight(Harness& h, const Config& base)
 {
-    const Config on = WaterConfig(base);
-    vf_test_set_config(&on);
+    Config withoutGlint = WaterConfig(base);
+    withoutGlint.waterSpecular = 0.0f;
+    vf_test_set_config(&withoutGlint);
     WaterView view = DefaultWaterView();
     WaterView otherSprite = view;
     otherSprite.in.sunColor = kOtherSunColour;
@@ -2447,7 +2574,10 @@ void CheckWaterFollowsTheDirectLight(Harness& h, const Config& base)
     const WaterFrameResult b = sprite.Render(lake);
     const WaterFrameResult c = direct.Render(lake);
     Check(a.began && SameImage(a.image, b.image) && !SameImage(a.image, c.image),
-          "water is lit by the client's direct light (band 0), not by the sun sprite colour (band 9)");
+          "water is lit by the client's direct light (band 0), not by the sun sprite colour (band 9), which tints "
+          "only the glint");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
 }
 
 bool MatchesColour(const unsigned char* bgr, DWORD colour)
@@ -3092,6 +3222,9 @@ void CheckWaterPass(Harness& h, const std::wstring& outDir, const std::string& w
     CheckReflectionsCarryTheirSourcesFog(h, base);
     CheckSkyReflectionsCarryTheSkysFog(h, base);
     CheckSkyReflectionsLayerTheirFogInOrder(h, base);
+    CheckGlintWidensSidewaysOnly(h, base);
+    CheckGlintFadesInFog(h, base);
+    CheckGlintTakesTheSunSpriteHue(h, base);
     CheckCrestFoamAccumulates(client, base, waterMask.image);
     CheckEachWaveFoamLayerReadsItsChannel(client, base, waterMask.image);
     CheckResetKeepsWater(h, client, base);

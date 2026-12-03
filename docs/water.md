@@ -28,6 +28,14 @@ the own character does not show in the water behind it. A ray without a hit take
 behind reflectable geometry, else the last reflectable step; the sky gradient is left to rays turning toward the
 camera. Hits fade as the ray turns parallel to the screen.
 
+The glint (LuxVelum `4f44302`–`d10aa68`, `water_glint`) takes the sun sprite's hue (band 9) at the direct light's
+luminance; the moon's keeps the scaled moonlight and is multiplied by `WaterMoonGlint` (1.5) on top of `WaterSpecular`.
+The GGX lobe is anisotropic: the disc (alpha 0.02) widens it along the view and, times `WaterGlintWidth` (4.15), across
+it, with the peak falling only as it widens across. The glint is dimmed by the fog's transmittance toward the sky's end
+along the light, segmented as the sky reflection's, and its brightest channel eases toward 0.8; a water pixel above 1
+is scaled down whole to keep its hue. The debug views now return before the glint and the environment term, which keeps
+`vw_water` within fxc's 32 temporaries (2602 slots at 16 and 32 steps, 1812 at 0).
+
 Since the fog is drawn after the water, each reflection carries the fog along its reflected path. The fog layers are
 integrated analytically over eight segments spaced like the march's steps, and composited front to back. So dark near
 fog hides bright distant fog in a reflection, as it does on the sky. (One layer-weighted average over the whole path

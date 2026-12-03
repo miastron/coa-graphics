@@ -70,6 +70,8 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `WaterShoreFoam` | 1 | Shore and shallow-water foam, 0..2 |
 | `WaterShoreWaves` | 1 | Waves washing in and out at the waterline, 0..2; 0 = a still waterline |
 | `WaterSpecular` | 1 | Sun or moon glint, 0..4 |
+| `WaterMoonGlint` | 1.5 | The moon's glint on top of `WaterSpecular`, 0..10; 1 = as dim as the night's light |
+| `WaterGlintWidth` | 4.15 | Sideways spread of the glint, 0..10; 1 = the disc's own width |
 | `WaterClarity` | 1 | How far you see into the water, 0.25..4 |
 | `WaterZoneColors` | 0.5 | Tint by the zone's own water colours, 0..1 |
 | `WaterRipples` | 0.5 | Wakes of units in the water, 0..2; 0 = no unit reads and no ripple simulation |
