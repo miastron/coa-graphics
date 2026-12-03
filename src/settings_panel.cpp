@@ -247,7 +247,7 @@ bool DrawRegions(Config& c)
     bool changed = Toggle("Outland fog data", c.outlandClassicFog,
                           "On: Outland's fog layers come from its own client lights, converted into fogdata.bin with "
                           "the layers of the most alike Classic light. Off: derived layers, with the client's glow and "
-                          "no colour grading");
+                          "no colour grading. The Burning Crusade starting zones keep their converted lights");
     changed |= Toggle("Northrend fog data", c.northrendClassicFog,
                       "On: Northrend's fog layers come from its own client lights, converted into fogdata.bin with "
                       "the layers of the most alike Classic light. Off: derived layers, with the client's glow and no "
@@ -264,6 +264,12 @@ bool DrawRegions(Config& c)
     changed |= Multiplier("Northrend density", c.northrendDensity, "Fog thickness in Northrend, on top of Density");
     changed |= SkyColour("Northrend sky colour", c.northrendSkyColor, "Northrend");
     changed |= RegionLocalLights(c, &Config::northrendLocalLights, "Northrend local lights", "Northrend");
+    changed |= Multiplier("TBC start density", c.tbcStartDensity,
+                          "Fog thickness in the Burning Crusade starting zones (Eversong Woods, the Ghostlands, "
+                          "Silvermoon, Quel'Danas, the Azuremyst and Bloodmyst isles, the Exodar), on top of Density");
+    changed |= SkyColour("TBC start sky colour", c.tbcStartSkyColor, "the Burning Crusade starting zones");
+    changed |= RegionLocalLights(c, &Config::tbcStartLocalLights, "TBC start local lights",
+                                 "the Burning Crusade starting zones");
     return changed;
 }
 

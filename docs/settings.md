@@ -20,13 +20,13 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `StockFog` | 1 | 1 replaces the stock fog with the distance fog; 0 keeps it |
 | `TransparentFog` | 1 | 1 fogs see-through effects at their own distance; 0 at the scene behind them (see [Transparent fog](fog-rendering.md)) |
 | `DataMode` | 1 | 1 Classic layers where available; 0 derived layers everywhere |
-| `AzerothDensity`, `OutlandDensity`, `NorthrendDensity` | 1, 0.15, 0.15 | Density per region, on top of `Density` |
-| `OutlandClassicFog`, `NorthrendClassicFog` | 1, 1 | 1 the converted client lights there, 0 derived layers |
-| `AzerothSkyColor`, `OutlandSkyColor`, `NorthrendSkyColor` | 0, 0, 0 | Share of the client's fog hue in the layers |
+| `AzerothDensity`, `OutlandDensity`, `NorthrendDensity`, `TBCStartDensity` | 1, 0.15, 0.15, 1 | Density per region, on top of `Density`; `TBCStart` is map 530 below y -2550 yd (see [Regions](classic-fog-data.md#regions)) |
+| `OutlandClassicFog`, `NorthrendClassicFog` | 1, 1 | 1 the converted client lights there, 0 derived layers (the starting zones always use theirs) |
+| `AzerothSkyColor`, `OutlandSkyColor`, `NorthrendSkyColor`, `TBCStartSkyColor` | 0, 0, 0, 0 | Share of the client's fog hue in the layers |
 | `ColorSpace` | 1 | 1 scatters and blends in linear light with a highlight roll-off; 0 uses gamma |
 | `SunScatter`, `Ambient`, `Exposure` | 1, 0.8, 1 | Light in the fog |
 | `MoonScatter` | 0.2 | Moon light in the fog at night, on its own (`SunScatter` is the sun's), Classic and derived |
-| `AzerothLocalLights`, `OutlandLocalLights`, `NorthrendLocalLights` | 1, 8, 8 | Local light intensity per region, 0..128; it also lengthens each lamp's reach |
+| `AzerothLocalLights`, `OutlandLocalLights`, `NorthrendLocalLights`, `TBCStartLocalLights` | 1, 8, 8, 8 | Local light intensity per region, 0..128; it also lengthens each lamp's reach |
 | `ClassicExposure` | 1 | Brightness of the Classic layers (1 = as authored) |
 | `ClassicPhase` | 0 | Classic sun and moon scattering: 0 peaks at 1 toward the light; 1 is energy-normalised |
 | `LocalLights`, `LocalLightIntensity` | 1, 1 | Scatter up to eight world point lights in view; intensity 0..8 |
