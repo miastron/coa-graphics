@@ -157,3 +157,4 @@ imports it statically), ae9b6ef (a test for a shader family we do not have), hal
 ## Reforged round (2026-12-03)
 
 - Taken: 15da4ea (with 75759b1 and 4c34c9f, README only), the grass shader assembly retried with plain decimals under Wine. Our `Assembled` lives in `GrassShaderRewriter::Build`; the harness injects the refusal with a fake compiler instead of a process-wide fault.
+- Taken: the net of 06f0dfb, acb0422, d474c29 and 0c3addb, `DxvkAmdVendor=1` by default (the owner approved). d474c29's attach-time form only; 06f0dfb's late hook is skipped. In-game effect unverified.

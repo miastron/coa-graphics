@@ -97,6 +97,7 @@ struct Config
     bool underwater = false;
     bool liquidDepth = true;
     bool multisampling = true;
+    bool dxvkAmdVendor = true;
     int debugView = 0;
     bool sunMarker = false;
     int logLevel = 1;

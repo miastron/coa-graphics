@@ -128,6 +128,7 @@ const BoolSetting kBoolSettings[] = {
     {"InteriorAware", &Config::interiorAware},       {"Underwater", &Config::underwater},
     {"LiquidDepth", &Config::liquidDepth},           {"SunMarker", &Config::sunMarker},
     {"Water", &Config::water},                       {"Multisampling", &Config::multisampling},
+    {"DxvkAmdVendor", &Config::dxvkAmdVendor},
     {"ClassicNoise", &Config::classicNoise},       {"TransparentFog", &Config::transparentFog},
     {"SpellLights", &Config::spellLights},           {"LightsFollowObjects", &Config::lightsFollowObjects},
     {"DecodeLightColours", &Config::decodeLightColours}, {"SpellLightsInFog", &Config::spellLightsInFog},

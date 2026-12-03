@@ -4,6 +4,7 @@
 #include "client_light_stay.h"
 #include "client_ripple_sprites.h"
 #include "config.h"
+#include "dxvk_vendor.h"
 #include "engine.h"
 #include "engine_shadows.h"
 #include "fog_data.h"
@@ -3003,6 +3004,7 @@ void CheckSettingsWindowKeepsItsSize(Harness& h, const PanelRect& expected, cons
 #include "transparent_fog_checks.h"
 #include "early_composite_look_checks.h"
 #include "multisampling_checks.h"
+#include "dxvk_vendor_checks.h"
 #include "device_creation_checks.h"
 
 constexpr unsigned long kSecondClientProcessId = 4242;
@@ -4040,6 +4042,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     ULONG d3dRefs = h.d3d->Release();
     Check(devRefs == 0 && d3dRefs == 0, "wrapper reference counts reach zero");
     RUN_GROUP(multisampling_checks::CheckNvapiLoadsWithoutKb2533623());
+    RUN_GROUP(dxvk_vendor_checks::CheckDxvkVendor());
     RUN_GROUP(CheckSecondClientWritesTheSecondSlot(outDir));
     RUN_GROUP(CheckHeldSlotIsSkippedUntouched(outDir));
     RUN_GROUP(CheckFreedSlotIsReused(outDir));
