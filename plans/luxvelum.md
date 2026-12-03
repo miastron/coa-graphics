@@ -153,3 +153,10 @@ The renames, the release workflow and the data and log folder moves (84b27ff, de
 the INI takeover (5271c81, db47c53, ea0d3d0), 8092ab3 and 080d8d6 (a loader that can load the DLL late; our proxy
 imports it statically), ae9b6ef (a test for a shader family we do not have), halo occlusion (removed upstream in
 51a748b), and 0615f93's map-id read (ours, `DayNight::s_mapId`, is better).
+
+## Reforged round (2026-12-03)
+
+- Fog shaders and light selection (branch `port-shaders`): the lit composite's surrounding and nearest-depth taps
+  before its full-resolution march (4a24358, 966d296, 00990b3, net), only for pixels off the taps' plane: on grazing
+  ground our checks hold the lit composites to the full-resolution march or the glow-corrected taps; 63e0fa5's magenta
+  DebugView 4 not taken, our DebugView 4 already paints the marched pixels red and now the new path cyan.

@@ -548,6 +548,7 @@ struct UpsamplePaths
 {
     size_t matchingTaps = 0;
     size_t betweenTaps = 0;
+    size_t surroundingTaps = 0;
     size_t marchedAgain = 0;
     size_t pixels = 0;
 };
@@ -560,8 +561,11 @@ UpsamplePaths CountUpsamplePaths(const Image& view)
         for (UINT x = 0; x < view.w; ++x)
         {
             const unsigned char* bgr = view.At(x, y);
-            paths.matchingTaps += bgr[0] >= kPathChannelLit ? 1 : 0;
-            paths.betweenTaps += bgr[1] >= kPathChannelLit ? 1 : 0;
+            const bool blue = bgr[0] >= kPathChannelLit;
+            const bool green = bgr[1] >= kPathChannelLit;
+            paths.matchingTaps += blue && !green ? 1 : 0;
+            paths.betweenTaps += green && !blue ? 1 : 0;
+            paths.surroundingTaps += blue && green ? 1 : 0;
             paths.marchedAgain += bgr[2] >= kPathChannelLit ? 1 : 0;
         }
     }
@@ -601,7 +605,7 @@ bool ShowUpsamplePathsWithImages(Harness& h, const std::wstring& outDir)
     std::printf("where the composite takes each pixel's fog from at 1920x1080 (DebugView=%d), percent of the "
                 "viewport; images of the quality %d thicket cases in %ls\n",
                 kUpsamplePathView, kImageQuality, outDir.c_str());
-    std::printf("quality,case,point_lights,matching_taps,between_taps,marched_again\n");
+    std::printf("quality,case,point_lights,matching_taps,between_taps,surrounding_taps,marched_again\n");
     for (int quality = 1; quality <= 3; ++quality)
     {
         for (const PassCase& passCase : kPassCases)
@@ -624,8 +628,9 @@ bool ShowUpsamplePathsWithImages(Harness& h, const std::wstring& outDir)
                 return false;
             const UpsamplePaths paths = CountUpsamplePaths(pathView);
             const double percent = 100.0 / static_cast<double>(paths.pixels);
-            std::printf("%d,%s,%u,%.2f,%.2f,%.2f\n", quality, passCase.name, inputs.localLights.pointLightCount,
-                        paths.matchingTaps * percent, paths.betweenTaps * percent, paths.marchedAgain * percent);
+            std::printf("%d,%s,%u,%.2f,%.2f,%.2f,%.2f\n", quality, passCase.name, inputs.localLights.pointLightCount,
+                        paths.matchingTaps * percent, paths.betweenTaps * percent, paths.surroundingTaps * percent,
+                        paths.marchedAgain * percent);
             std::fflush(stdout);
             if (quality == kImageQuality && passCase.ground == Ground::Thicket)
             {

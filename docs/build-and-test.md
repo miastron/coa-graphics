@@ -85,9 +85,10 @@ Scenes for looking at the output:
   0.58). The cases `classic-elwynn8` and `-behind` use the attenuation 0, 0.7, 0.03 of the owner's Elwynn lamps
   (surface pass 0.49 and 0.39 ms; a lamp within 46 yd, in front or behind, makes the rectangle the whole view).
 - `vfog_harness --scene upsample-paths <folder>` renders the same cases with `DebugView=4` and prints
-  `quality,case,point_lights,matching_taps,between_taps,marched_again`, the percent of the viewport whose fog the
-  composite takes from low-resolution texels at the pixel's depth, from between texels on one plane, or by marching
-  again; it saves the composited and the path image of each `Quality=2` thicket case. On the 780M under DXVK at
+  `quality,case,point_lights,matching_taps,between_taps,surrounding_taps,marched_again`, the percent of the viewport
+  whose fog the composite takes from low-resolution texels at the pixel's depth, from between texels on one plane, from
+  the taps around the footprint (lit composites only), or by marching again (the figures below predate the surrounding
+  taps); it saves the composited and the path image of each `Quality=2` thicket case. On the 780M under DXVK at
   `Quality=2` the thicket marches 0.5–1.5% of the pixels again and the street 0.05–1.0%: blades and gaps one pixel
   wide, scattered under the horizon. The cost follows the scatter, not the count. With the fallback's march replaced
   by the nearest texel (a probe, not kept) the composite fell from 2.4–5.9 ms to 1.1–2.1 ms in the thicket and from

@@ -23,7 +23,10 @@ static const float kPathMatchingTaps = 0;
 static const float kPathBetweenTaps = 1;
 static const float kPathMarchedAgain = 2;
 static const float kPathLeftToUnmatchedPass = 3;
+static const float kPathSurroundingTaps = 4;
 static const float kSameSurfaceAbsoluteDepth = 0.5;
+static const int kSurroundingTaps = 16;
+static const float kNearestTapRelativeDepth = 0.25;
 static const float kSameSurfaceRelativeDepth = 0.02;
 static const float kTapPlaneRelativeDepth = 0.005;
 static const float kWholeBilinearWeight = 0.999;
@@ -209,13 +212,6 @@ bool MarchLinearBetweenTaps(BilinearTaps taps)
     return max(max(curvature.r, curvature.g), max(curvature.b, curvature.a)) <= kMaxDisplayedMarchCurvature;
 }
 
-bool TapsReproduceMarch(BilinearTaps taps, float viewZ)
-{
-    [branch] if (!PixelOnTapPlane(taps, viewZ))
-        return false;
-    return MarchLinearBetweenTaps(taps);
-}
-
 bool LitCompositeUnderNoise()
 {
     return kMarchesLocalLights && AnyLayerNoise();
@@ -326,28 +322,73 @@ float4 FilteredFogBetweenTaps(BilinearTaps taps)
     return fog;
 }
 
+bool SameSurfaceTap(float depth, float viewZ, float tapDepth, float tapViewZ)
+{
+    return SameDepthClass(depth, tapDepth) &&
+           abs(tapViewZ - viewZ) <= max(kSameSurfaceAbsoluteDepth, viewZ * kSameSurfaceRelativeDepth);
+}
+
+bool InnerBilinearTap(float2 offset)
+{
+    return all(offset >= 1) && all(offset <= 2);
+}
+
+float4 SameSurfaceFogAroundFootprint(float2 pixel, float depth, float viewZ)
+{
+    float2 lowResCoord = FullPixelToLowResTexel(pixel);
+    float2 firstTexel = floor(lowResCoord) - 1;
+    float4 weightedFog = 0;
+    float weightSum = 0;
+    float2 nearestDepthTexel = 0;
+    float nearestRelativeDepth = kNearestTapRelativeDepth;
+    [loop] for (int j = 0; j < kSurroundingTaps; j++)
+    {
+        float2 offset = float2(frac(j * 0.25) * 4, floor(j * 0.25));
+        float2 tapTexel = clamp(firstTexel + offset, 0, LowResSize() - 1);
+        float tapDepth = SampleDepth(sDepth, LowResTexelToFullPixel(tapTexel));
+        float tapViewZ = LinearDepth(tapDepth);
+        float2 toTap = tapTexel - lowResCoord;
+        float relativeDepth = abs(tapViewZ - viewZ) / max(viewZ, 1e-3);
+        float weight = !InnerBilinearTap(offset) && SameSurfaceTap(depth, viewZ, tapDepth, tapViewZ)
+            ? 1 / ((1e-3 + relativeDepth) * (1 + dot(toTap, toTap)))
+            : 0;
+        [branch] if (weight > 0)
+            weightedFog += tex2Dlod(sFog, float4(LowResTexelToUv(tapTexel), 0, 0)) * weight;
+        weightSum += weight;
+        [flatten] if (SameDepthClass(depth, tapDepth) && relativeDepth < nearestRelativeDepth)
+        {
+            nearestRelativeDepth = relativeDepth;
+            nearestDepthTexel = tapTexel;
+        }
+    }
+    [branch] if (weightSum > 1e-6)
+        return weightedFog / weightSum;
+    [branch] if (nearestRelativeDepth < kNearestTapRelativeDepth)
+        return tex2Dlod(sFog, float4(LowResTexelToUv(nearestDepthTexel), 0, 0));
+    return -1;
+}
+
 float4 FogWithoutMatchingTap(float2 pixel, float depth, float viewZ, out float path)
 {
     path = kPathBetweenTaps;
     bool lightOnRay = LightMeetsRayOutsideNoise(pixel, viewZ);
-    [branch] if (!lightOnRay || kCorrectsGlowBetweenTaps)
+    BilinearTaps taps = GatherBilinearTaps(pixel, depth, viewZ);
+    bool onTapPlane = PixelOnTapPlane(taps, viewZ);
+    [branch] if (onTapPlane && (!lightOnRay || kCorrectsGlowBetweenTaps))
     {
-        BilinearTaps taps = GatherBilinearTaps(pixel, depth, viewZ);
         [branch] if (LitCompositeUnderNoise())
-        {
-            [branch] if (PixelOnTapPlane(taps, viewZ))
-                return FilteredFogBetweenTaps(taps);
-        }
+            return FilteredFogBetweenTaps(taps);
         else [branch] if (kCorrectsGlowBetweenTaps && lightOnRay)
-        {
-            [branch] if (PixelOnTapPlane(taps, viewZ))
-                return GlowCorrectedTaps(pixel, viewZ, taps);
-        }
-        else
-        {
-            [branch] if (TapsReproduceMarch(taps, viewZ))
-                return taps.currentMarch;
-        }
+            return GlowCorrectedTaps(pixel, viewZ, taps);
+        else [branch] if (MarchLinearBetweenTaps(taps))
+            return taps.currentMarch;
+    }
+    float4 surroundingFog =
+        kMarchesLocalLights && !onTapPlane ? SameSurfaceFogAroundFootprint(pixel, depth, viewZ) : -1;
+    [branch] if (surroundingFog.a >= 0)
+    {
+        path = kPathSurroundingTaps;
+        return surroundingFog;
     }
     path = kPathMarchedAgain;
     return IntegrateFogAtDepth(pixel, depth, 0.5);
@@ -369,10 +410,8 @@ float4 DepthAwareUpsample(float2 pixel, float depth, float viewZ, out float path
         float tapDepth = SampleDepth(sDepth, LowResTexelToFullPixel(tapTexel));
         float tapViewZ = LinearDepth(tapDepth);
         float2 bilinearWeight = lerp(1 - bilinearFraction, bilinearFraction, tapOffset);
-        bool sameClass = SameDepthClass(depth, tapDepth);
-        bool sameDepth = abs(tapViewZ - viewZ) <= max(kSameSurfaceAbsoluteDepth, viewZ * kSameSurfaceRelativeDepth);
         float relativeDepthDifference = abs(tapViewZ - viewZ) / max(viewZ, 1e-3);
-        float weight = sameClass && sameDepth ?
+        float weight = SameSurfaceTap(depth, viewZ, tapDepth, tapViewZ) ?
             bilinearWeight.x * bilinearWeight.y / (1e-3 + relativeDepthDifference) : 0;
         weightedFog += tex2Dlod(sFog, float4(LowResTexelToUv(tapTexel), 0, 0)) * weight;
         weightSum += weight;
@@ -446,6 +485,12 @@ float4 PremultipliedForFixedFunctionBlend(float2 pixel, float4 fog, float3 godRa
     return float4(DitheredForDisplay(unpremultiplied * fog.a + godRays, pixel), fog.a);
 }
 
+float3 UpsamplePathColour(float path)
+{
+    float3 pathColour = path == float3(kPathMarchedAgain, kPathBetweenTaps, kPathMatchingTaps);
+    return path == kPathSurroundingTaps ? float3(0, 1, 1) : pathColour;
+}
+
 float4 CompositeAtDepth(float2 pixel, float depth)
 {
     float viewZ = LinearDepth(depth);
@@ -467,7 +512,7 @@ float4 CompositeAtDepth(float2 pixel, float depth)
         if (DebugViewAtMost(kDebugLinearDepth))
             return float4(saturate(viewZ / MaxFogDistance()).xxx, 1);
         if (DebugViewAtMost(kDebugUpsamplePath))
-            return float4(upsamplePath == float3(kPathMarchedAgain, kPathBetweenTaps, kPathMatchingTaps), 1);
+            return float4(UpsamplePathColour(upsamplePath), 1);
     }
     [branch] if (SunMarkerEnabled() && distance(pixel, SunPixel()) < kSunMarkerRadius)
         return kSunMarkerColour;

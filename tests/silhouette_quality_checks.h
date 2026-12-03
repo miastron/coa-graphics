@@ -325,6 +325,101 @@ bool WorstStripError(Fixture& fixture, float& worst)
     return passed;
 }
 
+constexpr float kBackgroundViewZ = 340.0f;
+constexpr float kSlightlyNearerViewZ = 300.0f;
+constexpr float kNearestTapTolerance = 1.5f / 255.0f;
+constexpr float kMinDepthGapMiss = 6.0f / 255.0f;
+constexpr UINT kStripScale = 4;
+constexpr D3DVIEWPORT9 kStripViewport = {0, 0, 32, 24, 0, 1};
+
+float DepthAtViewZ(float viewZ)
+{
+    return kDepthInfinity + kDepthInverse / viewZ;
+}
+
+UINT TapPixel(UINT texel, UINT lastPixel)
+{
+    return (std::min<UINT>)(texel * kStripScale + kStripScale / 2, lastPixel);
+}
+
+UINT FirstSurroundingTexel(UINT pixel, UINT lowResSize)
+{
+    const int footprint = static_cast<int>(std::floor((static_cast<float>(pixel) - kStripScale / 2) / kStripScale));
+    return static_cast<UINT>(std::clamp(footprint - 1, 0, static_cast<int>(lowResSize) - 1));
+}
+
+struct DepthGapTransmittance
+{
+    float composited[kQualities] = {};
+    float marched = 0.0f;
+    float nearestTap = 0.0f;
+};
+
+bool MeasureDepthGapColumn(Fixture& fixture, DepthGapTransmittance& measured)
+{
+    const D3DVIEWPORT9& viewport = kStripViewport;
+    UINT strip = viewport.Width / 2;
+    if (strip % kStripScale == kStripScale / 2)
+        --strip;
+    const UINT x = viewport.X + strip;
+    const UINT y = viewport.Y + viewport.Height / 2;
+    const float background = DepthAtViewZ(kBackgroundViewZ);
+    const float column = DepthAtViewZ(kSlightlyNearerViewZ);
+    const UINT tapX = TapPixel(FirstSurroundingTexel(x, (viewport.Width + kStripScale - 1) / kStripScale),
+                               viewport.Width - 1);
+    const UINT tapY = TapPixel(FirstSurroundingTexel(y, (viewport.Height + kStripScale - 1) / kStripScale),
+                               viewport.Height - 1);
+    const float tapOpacity = std::lround((1.0f - Transmission(background, RayLength(tapX, tapY, viewport))) * 255.0f) /
+                             255.0f;
+    measured.nearestTap = 1.0f - tapOpacity;
+    measured.marched = Transmission(column, RayLength(x, y, viewport));
+    bool passed = fixture.SetScale(viewport, kStripScale) &&
+                  FillFixture(fixture, viewport, kStripScale, false, strip, background, column);
+    for (int quality = 0; quality < kQualities && passed; ++quality)
+    {
+        D3DLOCKED_RECT locked = {};
+        passed = Draw(fixture, viewport, kStripScale, quality) &&
+                 SUCCEEDED(fixture.readback->LockRect(&locked, nullptr, D3DLOCK_READONLY));
+        if (!passed)
+            break;
+        const BYTE* pixel = static_cast<const BYTE*>(locked.pBits) + y * locked.Pitch + x * 4;
+        measured.composited[quality] = pixel[2] / 255.0f;
+        fixture.readback->UnlockRect();
+    }
+    return passed;
+}
+
+float WorstDistance(const DepthGapTransmittance& measured, float reference)
+{
+    float worst = 0.0f;
+    for (float value : measured.composited)
+        worst = std::fmax(worst, std::fabs(value - reference));
+    return worst;
+}
+
+void CheckLitCompositeTakesTheNearestDepthTap(IDirect3DDevice9* device)
+{
+    Fixture lit(device);
+    Fixture unlit(device);
+    DepthGapTransmittance litMeasured;
+    DepthGapTransmittance unlitMeasured;
+    const bool drawn = lit.Create(kLitComposites) && unlit.Create(kComposites) &&
+                       MeasureDepthGapColumn(lit, litMeasured) && MeasureDepthGapColumn(unlit, unlitMeasured);
+    const float litFromTap = WorstDistance(litMeasured, litMeasured.nearestTap);
+    const float litFromMarch = WorstDistance(litMeasured, litMeasured.marched);
+    const float unlitFromMarch = WorstDistance(unlitMeasured, unlitMeasured.marched);
+    std::printf("     one-pixel column at %.0f yd before ground at %.0f yd, no tap on it: lit composite %.2f/255 from "
+                "the nearest-depth tap, %.2f/255 from the full-resolution march; unlit composite %.2f/255 from the "
+                "march\n",
+                kSlightlyNearerViewZ, kBackgroundViewZ, litFromTap * 255.0f, litFromMarch * 255.0f,
+                unlitFromMarch * 255.0f);
+    Check(drawn && litFromTap <= kNearestTapTolerance && litFromMarch >= kMinDepthGapMiss,
+          "where no tap lies on the pixel's surface, the lit composite takes the fog of the tap nearest in depth "
+          "within a quarter of the pixel's depth instead of marching its lamps again at full resolution");
+    Check(drawn && unlitFromMarch <= 2.0f / 255.0f,
+          "the unlit composite still marches such a pixel at full resolution");
+}
+
 void CheckSilhouettes(IDirect3DDevice9* device)
 {
     Fixture fixture(device);
