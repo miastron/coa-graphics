@@ -51,6 +51,17 @@ Engine notes behind the code:
   hook, so the glare thunk at `0x4F9213` draws the fog when the glare pass returns, just before the world text call
   (`0x4F9218`) that its byte guard checks; the text hook stays as the fallback while the glare thunk is not installed.
   The later name/icon path at `0x4FB042` is left in place.
+- Name text runs inside M2 pass 1. `0x7E5818` lies in `PLAYERNAMEDESC::Render` (`0x7E5640 55 8B EC 81 EC EC 04 00`),
+  reached only by the tail jump `0x7E60D1 E9 6A F5 FF FF` of `RenderIfVisible` (`0x7E6090`), which
+  `PlayerNameUpdateDrawCallback` stores as the model's draw callback (`0x7E6469 C7 83 BC 01 00 00 90 60 7E 00`, model
+  `+0x1BC`). `0x821A20` queues a model with a callback as an element of type 5, in pass 1 above water when its name
+  shows; `CM2SceneRender::Draw` calls `DrawCallback` (`0x823ACE` → `0x8230D0`, `call [model+0x1BC]` at
+  `0x82310E 8B 80 BC 01 00 00 FF D0`). So names are drawn among the see-through batches of pass 1 (`0x4F918C`),
+  before the glare; `0x4F9218` calls `PlayerNameUpdateLate` (`0x7E5580`), which only frees stale name strings
+  (wowdecomp `PlayerName.cpp`, `CM2SceneRender.cpp`, `M2Scene.cpp`; bytes from the 12340 image). With the glare thunk
+  installed, text before the glare returns does not draw the fog: with `TransparentFog=0` and a unit targeted it was
+  drawn there, before the rest of pass 1, and banners in front of the unit lost their fog (LuxVelum, Darkshire,
+  2026-11-22). Names drawn before the glare are then fogged by the depth behind them, as before the text hook.
 - Registers across the two plain thunks. After the call at `0x4F9213` the next instructions are `call 0x7E5580` (which
   loads `eax` from `[0xAF4704]` itself) and, at `0x4F9235`, `mov ecx, [0xC5DF88]`; `esi`, `edi` and `ebp` are the only
   registers the caller keeps and a cdecl function preserves them. The glare entry `0x7F0870` already clobbers `ecx`.
@@ -82,7 +93,8 @@ Engine notes behind the code:
 - World render order. In `0x4F8EA0` the map render draws the sky, the WDL, terrain and the WMOs with their alpha
   batches, then M2 pass 0 (`0x4F911D`). Above water come M2 pass 2 (`0x4F9167 6A 02`), the liquid (`0x4F9170`),
   weather, the barrier effect and M2 pass 1 (`0x4F918C 6A 01`), under water pass 1, weather, the liquid (`0x4F91B0`)
-  and pass 2; then lightning, missile arcs, the glare (`0x4F9213`), world text (`0x4F9218`) and FFX end (`0x4F9281`).
+  and pass 2; then lightning, missile arcs, the glare (`0x4F9213`), the name cleanup (`0x4F9218`) and FFX end
+  (`0x4F9281`); name text is drawn inside pass 1 (see Name text).
   `0x821A20` puts see-through batches (blend mode above 1 or alpha below 0.99999, `0x821F47`) in pass 1 on the
   camera's side of the model's liquid plane and in pass 2 beyond it. The liquid pass sets the Gx fog, draws the water
   (`0x790AA2`) and tail-jumps to the ripples `0x79D5E0`.
