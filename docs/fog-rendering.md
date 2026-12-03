@@ -147,5 +147,7 @@ camera to the model's origin, point lights included, through a line from fog 1 a
 its planar depth. Where the composite blends in linear light, the client's gamma-space lerp takes the opacity and
 colour that give the composite's result over black and over white (within 0.11 over mid grey). Upstream's reason:
 banners beside lamp-lit doorways in Darkshire at night took the screen's mean colour and looked unfogged (2026-11-22).
+Point lights within 3 yd of the model's origin are left out of its fog: upstream, a Reforged brazier carries its fire as
+a point light, and the ray ending in its core turned the smoke into a pink column (2026-11-30).
 A model behind the camera, an attached model and any past 256 a frame keep the screen's line; the `LogLevel=2`
 transparent fog line counts the batches fogged at their model. Not played in game here.

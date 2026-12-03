@@ -154,6 +154,7 @@ struct FitPointLights
 };
 
 const FitPointLights kNoPointLights{};
+constexpr float kHostedLightDistance = 3.0f;
 
 struct LightChord
 {
@@ -227,6 +228,27 @@ FitPointLights UploadedPointLights(const FogParams& fog, const FrameInputs& in, 
         points.gains[i] = LocalLightGlowGain(fog, points.lights[i], distance);
     }
     return points;
+}
+
+FitPointLights WithoutHostedLights(const FitPointLights& points, const float* world, LocalPointLight* kept)
+{
+    FitPointLights out = points;
+    out.lights = kept;
+    out.count = 0;
+    for (uint32_t i = 0; i < points.count; ++i)
+    {
+        float offset[3];
+        for (int axis = 0; axis < 3; ++axis)
+            offset[axis] = points.lights[i].position[axis] - world[axis];
+        if (Dot3(offset, offset) < kHostedLightDistance * kHostedLightDistance)
+            continue;
+        kept[out.count] = points.lights[i];
+        out.gains[out.count] = points.gains[i];
+        for (int axis = 0; axis < 3; ++axis)
+            out.relative[out.count][axis] = points.relative[i][axis];
+        ++out.count;
+    }
+    return out;
 }
 
 RayPointLights PointLightsAlong(const FitPointLights& points, const float* direction)
@@ -649,7 +671,9 @@ bool FitObjectFog(const StockFogFit& fit, const float* world, ObjectFog& out)
         ray.world[axis] = relative[axis] / distance;
     ray.distancePerViewDepth = distance / view[2];
     ray.weight = 1.0f;
-    const FitPointLights points = UploadedPointLights(scene.fog, scene.in, scene.light);
+    LocalPointLight kept[kMaxUploadedLights];
+    const FitPointLights points =
+        WithoutHostedLights(UploadedPointLights(scene.fog, scene.in, scene.light), world, kept);
     DepthSample samples[kFitDepthSteps + 1];
     IntegrateRay(scene.fog, points, ray, scene.in, view[2] / kFitDepthSteps, kFitDepthSteps, samples);
     const DepthSample& atObject = samples[kFitDepthSteps];
