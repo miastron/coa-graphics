@@ -140,3 +140,12 @@ Duskwood, Darkshore and Orgrimmar (2026-10-27) and reported only improvements: r
 Orgrimmar fire pits stayed visible in the fog, and lamp glows faded with distance; it has not been played in game here.
 `TransparentFog=0` remains the fallback if distant effects look wrongly fogged. Under water, with `StockFog=0`, a debug
 view or the sun marker, or when the early composite cannot run, the fog is drawn after the world.
+
+Each see-through model whose position can be read (M2 model placement in `engine-hooks.md`) takes its own fog instead
+of the screen's line (LuxVelum, ported 2026-12-03): the volumetric transmittance and in-scatter along the ray from the
+camera to the model's origin, point lights included, through a line from fog 1 at the camera to that transmittance at
+its planar depth. Where the composite blends in linear light, the client's gamma-space lerp takes the opacity and
+colour that give the composite's result over black and over white (within 0.11 over mid grey). Upstream's reason:
+banners beside lamp-lit doorways in Darkshire at night took the screen's mean colour and looked unfogged (2026-11-22).
+A model behind the camera, an attached model and any past 256 a frame keep the screen's line; the `LogLevel=2`
+transparent fog line counts the batches fogged at their model. Not played in game here.

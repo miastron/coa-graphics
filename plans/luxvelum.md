@@ -157,3 +157,6 @@ imports it statically), ae9b6ef (a test for a shader family we do not have), hal
 ## Reforged round (2026-12-03)
 
 - Transparent fog (`port-fog`): bd59cae (name text, drawn inside M2 pass 1, waits for the glare thunk).
+- Transparent fog (`port-fog`): 0cfd272, d076f5d, b3b24f9, 680a976, 4964ce3 as one commit (each see-through model fogged
+  at its own position, gamma blend matched to the linear composite); the two logging commits were left out with
+  e261c21, dc49536 and 652f829 (probe and logging, removed upstream by 6a34781).

@@ -106,6 +106,19 @@ Engine notes behind the code:
   exponent (`[eax+0xB4]` of the lighting `[esi+0x70]`), the colour's address (`lea ecx, [ebp−4]`), the end (`+0xAC`) and
   the start (`+0xA8`), calls the setter at `0x81FD15` (`E8 F6 34 05 00` → `0x873210`), then `0x873390(1)`, and pops the
   arguments (`0x81FD1A 6A 01 E8 6F 36 05 00 83 C4 14`).
+- M2 model placement. `esi` at the setter call is the batch of `0x81FB10`, the M2 scene's render state (wowdecomp
+  `CM2SceneRender`): `CM2SceneRender::Draw` (`0x823130`) keeps the current element at `+0x50`, its type at `+0x58` and
+  its model at `+0x60` (`0x823A1A 8B 40 04 89 46 60`, element `+4`). `CM2Model::AnimateMTSimple` (`0x82E140`)
+  multiplies the model's world matrix at `+0xB4` (`0x82E349 8D 96 B4 00 00 00`) by the view into `+0xF4`
+  (`0x82E354 8D BE F4 00 00 00`) and stores the squared length of that product's translation (`+0x124`..`+0x12C`,
+  `0x82E37F D9 86 2C 01 00 00 D9 86 28 01 00 00 D9 86 24 01 00 00`) as `m_scaleSq` `+0x88`
+  (`0x82E3A2 D9 9E 88 00 00 00`), or copies the parent's `+0x88` for an attached model (`0x82E36F 74 0E F6 40 04 01 75
+  08 D9 80 88 00 00 00`). The DLL reads the translation row of `+0xB4` (`+0xE4`) as the model's position and uses it
+  only where its squared distance to the camera matches `+0x88` within 2% (at least 1 yd²), so attached models and any
+  other mismatch keep the screen's line. These runs and `0x81FB18 8B F1` are checked at install; on a mismatch the log
+  says the models are fogged by one line. Bytes from the 12340 image; offsets match wowdecomp `M2Model.h` and
+  `CM2SceneRender.h` (LuxVelum names the function at `0x82E0C0`, which wowdecomp and the bytes show is
+  `HasDeferredSequence`).
 - M2 unfogged batch. The batch is `esi` throughout `0x81FB10` (`0x81FB18 8B F1`; wowdecomp
   `CM2SceneRender::SetupLighting`); seven calls reach it. It reads the material (`0x81FB58 8B 8E 98 00 00 00`), takes
   mode 0 when its flags have 0x2 (`0x81FB61 F6 01 02`) or the lighting's fog scale is not above 0, and otherwise the
