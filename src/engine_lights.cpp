@@ -577,6 +577,131 @@ LocalLightSelection RankCandidate(LocalLightInputs& out, const LocalPointLight& 
     return selection;
 }
 
+bool CoefficientsAgree(float a, float b)
+{
+    return std::fabs(a - b) <= kTwinAttenuationTolerance * std::max(std::fabs(a), std::fabs(b));
+}
+
+bool ChromaAgrees(const LocalPointLight& a, const LocalPointLight& b)
+{
+    const float aPeak = PeakColor(a.color);
+    const float bPeak = PeakColor(b.color);
+    if (!(aPeak > 0.0f) || !(bPeak > 0.0f))
+        return false;
+    for (int i = 0; i < 3; ++i)
+        if (std::fabs(a.color[i] / aPeak - b.color[i] / bPeak) > kTwinChromaTolerance)
+            return false;
+    return true;
+}
+
+bool TwinLights(const LocalPointLight& a, const LocalPointLight& b)
+{
+    if (IsSpell(a) || IsSpell(b) ||
+        SquaredDistance(a.position, b.position) > double{kTwinPointLightYards} * kTwinPointLightYards)
+        return false;
+    for (int i = 0; i < 3; ++i)
+        if (!CoefficientsAgree(a.attenuation[i], b.attenuation[i]))
+            return false;
+    return ChromaAgrees(a, b);
+}
+
+uint32_t TwinRoot(uint32_t* parents, uint32_t index)
+{
+    while (parents[index] != index)
+        index = parents[index] = parents[parents[index]];
+    return index;
+}
+
+bool SpanFits(const LocalPointLight* lights, const uint32_t* roots, uint32_t count, uint32_t root)
+{
+    const double span = double{kTwinPointLightSpanYards} * kTwinPointLightSpanYards;
+    for (uint32_t i = 0; i < count; ++i)
+        for (uint32_t j = i + 1; j < count; ++j)
+            if (roots[i] == root && roots[j] == root && SquaredDistance(lights[i].position, lights[j].position) > span)
+                return false;
+    return true;
+}
+
+uint32_t LowestIdMember(const LocalPointLight* lights, const uint32_t* roots, uint32_t count, uint32_t root)
+{
+    uint32_t lowest = root;
+    for (uint32_t i = 0; i < count; ++i)
+        if (roots[i] == root && lights[i].nativeId < lights[lowest].nativeId)
+            lowest = i;
+    return lowest;
+}
+
+LocalPointLight MergedTwins(const LocalPointLight* lights, const uint32_t* roots, uint32_t count, uint32_t root,
+                            const PointLightUpload& upload, const float cameraPosition[3])
+{
+    LocalPointLight merged = lights[LowestIdMember(lights, roots, count, root)];
+    double weightSum = 0.0;
+    double position[3] = {};
+    double attenuation[3] = {};
+    double surfaceShare = 0.0;
+    float uploaded[3] = {};
+    float memberCutoff = 0.0f;
+    uint32_t mergedLights = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (roots[i] != root)
+            continue;
+        const LocalPointLight& member = lights[i];
+        const double weight = PeakColor(member.uploadedColor);
+        weightSum += weight;
+        surfaceShare += weight * member.surfaceShare;
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            position[axis] += weight * member.position[axis];
+            attenuation[axis] += weight * member.attenuation[axis];
+            uploaded[axis] += member.uploadedColor[axis];
+        }
+        mergedLights += member.mergedLights;
+        memberCutoff = std::max(memberCutoff, member.cutoff);
+    }
+    if (!(weightSum > 0.0))
+        return merged;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        merged.position[axis] = static_cast<float>(position[axis] / weightSum);
+        merged.attenuation[axis] = static_cast<float>(attenuation[axis] / weightSum);
+        merged.uploadedColor[axis] = uploaded[axis];
+    }
+    merged.surfaceShare = static_cast<float>(surfaceShare / weightSum);
+    merged.mergedLights = mergedLights;
+    merged.cutoff =
+        std::max(engine::PointLightCutoff(merged.uploadedColor, merged.attenuation, upload.reach), memberCutoff);
+    merged.rankPriority = engine::LocalLightPriority(merged, cameraPosition);
+    return merged;
+}
+
+bool JoinTwins(const LocalLightInputs& lights, uint32_t count, uint32_t* roots)
+{
+    uint32_t parents[kLocalLightCandidatePool];
+    for (uint32_t i = 0; i < count; ++i)
+        parents[i] = i;
+    bool twins = false;
+    for (uint32_t i = 0; i < count; ++i)
+        for (uint32_t j = i + 1; j < count; ++j)
+            if (TwinLights(lights.candidates[i], lights.candidates[j]))
+            {
+                parents[TwinRoot(parents, j)] = TwinRoot(parents, i);
+                twins = true;
+            }
+    for (uint32_t i = 0; i < count; ++i)
+        roots[i] = TwinRoot(parents, i);
+    return twins;
+}
+
+void RerankMergedPool(LocalLightInputs& lights, const LocalPointLight* pool, uint32_t count,
+                      const float cameraPosition[3], const PointLightUpload& upload)
+{
+    lights.candidateCount = 0;
+    for (uint32_t i = 0; i < count; ++i)
+        InsertRankedLight(lights.candidates, lights.candidateCount, kLocalLightCandidatePool, pool[i], cameraPosition);
+    ComposeUploadedLights(lights, upload);
+}
+
 float LampCutoff(const LocalPointLight& light, const PointLightUpload& upload, float& peak)
 {
     peak = engine::UploadedPointLightPeak(light.color, upload);
@@ -790,6 +915,32 @@ const char* LocalLightSelectionName(LocalLightSelection selection)
     return "unknown";
 }
 
+uint32_t MergeTwinPointLights(LocalLightInputs& lights, const float cameraPosition[3], const PointLightUpload& upload)
+{
+    const uint32_t count = std::min(lights.candidateCount, kLocalLightCandidatePool);
+    uint32_t roots[kLocalLightCandidatePool];
+    if (!JoinTwins(lights, count, roots))
+        return 0;
+    LocalPointLight pool[kLocalLightCandidatePool];
+    uint32_t pooled = 0;
+    uint32_t absorbed = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        const bool clustered = roots[i] != i || std::count(roots, roots + count, i) > 1;
+        if (!clustered || !SpanFits(lights.candidates, roots, count, roots[i]))
+            pool[pooled++] = lights.candidates[i];
+        else if (roots[i] == i)
+            pool[pooled++] = MergedTwins(lights.candidates, roots, count, i, upload, cameraPosition);
+        else
+            ++absorbed;
+    }
+    if (!absorbed)
+        return 0;
+    RerankMergedPool(lights, pool, pooled, cameraPosition, upload);
+    lights.mergedTwins += absorbed;
+    return absorbed;
+}
+
 bool CapturedLightsUsable(LocalLightCapture capture)
 {
     return capture != LocalLightCapture::UnsupportedClient && capture != LocalLightCapture::CameraOutOfRange;
@@ -836,6 +987,7 @@ LocalLightCapture CaptureLightInputsFrom(const LightCaptureSources& sources, con
     const LocalLightCapture result = CaptureInputsGuarded(sources, camera, withPointLights, upload, captured);
     out = CapturedLightsUsable(result) ? captured : LocalLightInputs{};
     out.capture = result;
+    MergeTwinPointLights(out, camera.position, upload);
     return result;
 }
 

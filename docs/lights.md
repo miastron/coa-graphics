@@ -26,7 +26,12 @@ The eight uploaded lights are chosen by a stabiliser rather than re-ranked from 
   candidate is the nearest light already known with the same node address within 2 yd plus 40 yd for each second since
   the last capture that was not held (see Gaps and frames), so a colour or attenuation that animates between captures
   stays one light, and so does a light that moves at up to 40 yd/s at any frame rate, also across held captures that
-  span up to 1 s, while an address the client reuses 10 yd away within one frame at 60 fps is a new light.
+  span up to 1 s, while an address the client reuses 10 yd away within one frame at 60 fps is a new light. Before the
+  stabiliser, lamp candidates within 2.5 yd of each other whose attenuation coefficients agree within 10 % and whose
+  chromaticity agrees within 0.15 merge into one light at their brightness-weighted position with their summed colour
+  and the lowest node address, unless the group spans more than 5 yd (LuxVelum 0b91911: each torch at Light's Hope
+  Chapel carries two such lights 0.01 to 1.82 yd apart and took two slots). Spell lights never merge. LuxVelum's 48
+  light capture pool, which also merges a pair at the edge of the 24, is not taken.
 - **Taking a slot.** A free slot goes first to a challenger that evicted its holder, otherwise to the visible candidate
   with the highest smoothed priority (0.3 s). An occupied slot changes hands only when a candidate's smoothed priority
   exceeds 1.5 times the weakest slot's, for three captures in a row.

@@ -15,6 +15,10 @@ constexpr float kCharacterLightHeight = 1.0f;
 constexpr float kLocalPointLightContributionCutoff = 1.0f / 64.0f;
 constexpr float kMaxLocalPointLightRadius = 200.0f;
 constexpr float kLocalLightGamma = 2.2f;
+constexpr float kTwinPointLightYards = 2.5f;
+constexpr float kTwinPointLightSpanYards = 5.0f;
+constexpr float kTwinAttenuationTolerance = 0.1f;
+constexpr float kTwinChromaTolerance = 0.15f;
 
 constexpr uintptr_t kWmoInstanceRoot = 0xF4;
 constexpr uintptr_t kWmoRootLoaded = 0x1E0;
@@ -76,6 +80,7 @@ struct LocalPointLight
     uint32_t enabled = 1;
     uintptr_t nativeId = 0;
     LocalLightSource source = LocalLightSource::World;
+    uint32_t mergedLights = 1;
 };
 
 enum class LocalLightCapture : uint32_t
@@ -103,6 +108,7 @@ struct LocalLightInputs
     uint32_t skippedDisabled = 0;
     uint32_t skippedNonPoint = 0;
     uint32_t skippedHidden = 0;
+    uint32_t mergedTwins = 0;
     uint32_t nodesWalked = 0;
     float interiorBlend = 0.0f;
     bool cameraInterior = false;
@@ -148,6 +154,7 @@ bool SelectLocalPointLightInView(LocalLightInputs& out, const LocalPointLight& l
 LocalLightSelection SelectLocalPointLightInViewFor(LocalLightInputs& out, const LocalPointLight& light,
                                                    const LocalLightCamera& camera, const PointLightUpload& upload);
 const char* LocalLightSelectionName(LocalLightSelection selection);
+uint32_t MergeTwinPointLights(LocalLightInputs& lights, const float cameraPosition[3], const PointLightUpload& upload);
 bool CapturedLightsUsable(LocalLightCapture capture);
 const char* LocalLightCaptureName(LocalLightCapture capture);
 LocalLightCapture CapturePointLightTable(uintptr_t sceneSlot, const LocalLightCamera& camera,

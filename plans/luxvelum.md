@@ -172,3 +172,15 @@ imports it statically), ae9b6ef (a test for a shader family we do not have), hal
 - Water glint: 4f44302, 2bf46cd, 54f0746, acf1eb2, ad7ba64, d10aa68 as one net port (`WaterMoonGlint` 1.5 and
   `WaterGlintWidth` 4.15, capped at 10, as LuxVelum ships them; glint in the sun sprite's hue, fogged toward the sky,
   widened sideways only, soft core). Not taken: LuxVelum's glint shadow term (cGlintShadow), which we do not have.
+- Fog shaders and light selection (branch `port-shaders`): the lit composite's surrounding and nearest-depth taps
+  before its full-resolution march (4a24358, 966d296, 00990b3, net), only for pixels off the taps' plane: on grazing
+  ground our checks hold the lit composites to the full-resolution march or the glow-corrected taps; 63e0fa5's magenta
+  DebugView 4 not taken, our DebugView 4 already paints the marched pixels red and now the new path cyan.
+- Twin lamp lights (branch `port-shaders`): candidates that LuxVelum 0b91911 (wording 1ca476e) calls twins merge
+  before the stabiliser; its 48-light capture pool and `lamp_feed` changes not taken (no catalog lamps here; only a
+  pair at the edge of the 24 goes unmerged). Held back: 5d3a2db (lamps in a camera clearance under 50 yd). Every
+  formulation tried (per-layer selects, float4 starts, one `max(x, 50)` threshold per test) overflows the 32
+  temporaries of the sun-shadowed lit composites, which sit at exactly 32 at fc76914; the march-side half (a lamp
+  profile on clearance steps, lamp light on steps with no optical depth) fits. A way that adds no temporaries: pack
+  each layer's lamp start into the march layer's unread shadow slots in `MarchLayerOf`. 9cbffa6 not needed: our
+  lamps already reuse the step's density profile, noise included. a30773a and 80ee0b7 were measurements.

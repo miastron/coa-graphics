@@ -3039,6 +3039,7 @@ void CheckSettingsWindowKeepsItsSize(Harness& h, const PanelRect& expected, cons
 #include "light_walk_benchmark.h"
 #include "light_selection_checks.h"
 #include "local_light_stabiliser_checks.h"
+#include "twin_light_checks.h"
 #include "spell_light_checks.h"
 #include "client_light_stay_checks.h"
 #include "camera_focus_checks.h"
@@ -3264,6 +3265,7 @@ void CheckUpsamplePathView(const Image& paths, const D3DVIEWPORT9& world, UINT p
 {
     size_t matchingTaps = 0;
     size_t betweenTaps = 0;
+    size_t surroundingTaps = 0;
     size_t marchedAgain = 0;
     size_t ownTapsOnAnotherPath = 0;
     for (UINT y = world.Y; y < world.Y + world.Height; ++y)
@@ -3274,6 +3276,7 @@ void CheckUpsamplePathView(const Image& paths, const D3DVIEWPORT9& world, UINT p
             const bool matching = bgr[0] == 255 && bgr[1] == 0 && bgr[2] == 0;
             matchingTaps += matching ? 1 : 0;
             betweenTaps += bgr[0] == 0 && bgr[1] == 255 && bgr[2] == 0 ? 1 : 0;
+            surroundingTaps += bgr[0] == 255 && bgr[1] == 255 && bgr[2] == 0 ? 1 : 0;
             marchedAgain += bgr[0] == 0 && bgr[1] == 0 && bgr[2] == 255 ? 1 : 0;
             const bool ownTap = (x - world.X) % pixelsPerLowResTexel == pixelsPerLowResTexel / 2 &&
                                 (y - world.Y) % pixelsPerLowResTexel == pixelsPerLowResTexel / 2;
@@ -3281,12 +3284,12 @@ void CheckUpsamplePathView(const Image& paths, const D3DVIEWPORT9& world, UINT p
         }
     }
     const size_t pixels = static_cast<size_t>(world.Width) * world.Height;
-    std::printf("     upsample path view: %zu matching taps, %zu between taps, %zu marched again of %zu pixels; %zu "
-                "pixels a low-resolution texel samples took another path\n",
-                matchingTaps, betweenTaps, marchedAgain, pixels, ownTapsOnAnotherPath);
-    Check(matchingTaps + betweenTaps + marchedAgain == pixels,
-          "DebugView=4 paints every world pixel as one upsample path: blue matching taps, green between taps or red "
-          "marched again");
+    std::printf("     upsample path view: %zu matching taps, %zu between taps, %zu surrounding taps, %zu marched again "
+                "of %zu pixels; %zu pixels a low-resolution texel samples took another path\n",
+                matchingTaps, betweenTaps, surroundingTaps, marchedAgain, pixels, ownTapsOnAnotherPath);
+    Check(matchingTaps + betweenTaps + surroundingTaps + marchedAgain == pixels,
+          "DebugView=4 paints every world pixel as one upsample path: blue matching taps, green between taps, cyan "
+          "taps around the footprint or red marched again");
     Check(ownTapsOnAnotherPath == 0, "a pixel a low-resolution texel samples takes that texel's fog");
     Check(marchedAgain > 0 && marchedAgain < pixels / 4,
           "the scene's silhouettes march again and most of its pixels do not");
@@ -3480,6 +3483,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
         RUN_GROUP(CheckInteriorInputsSurviveAnIncompleteWalk());
         RUN_GROUP(CheckHdrLocalLightColours());
         RUN_GROUP(local_light_stabiliser_checks::CheckLocalLightStabiliser());
+        RUN_GROUP(twin_light_checks::CheckTwinLights());
         RUN_GROUP(spell_light_checks::CheckSpellLights());
         RUN_GROUP(spell_slot_checks::CheckSpellSlots());
         RUN_GROUP(target_arrow_checks::CheckTargetArrow());
@@ -3587,6 +3591,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(CheckInteriorInputsSurviveAnIncompleteWalk());
     RUN_GROUP(CheckHdrLocalLightColours());
     RUN_GROUP(local_light_stabiliser_checks::CheckLocalLightStabiliser());
+    RUN_GROUP(twin_light_checks::CheckTwinLights());
     RUN_GROUP(spell_light_checks::CheckSpellLights());
     RUN_GROUP(spell_slot_checks::CheckSpellSlots());
     RUN_GROUP(spell_light_checks::CheckTextureTintOnTheDevice(h.dev));
@@ -3628,6 +3633,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(march_layers::CheckStoppedMarchMatchesUnstoppedMarch(h.dev));
     RUN_GROUP(local_light_gpu::CheckLocalLightIntegration(h.dev));
     RUN_GROUP(silhouette_quality::CheckSilhouettes(h.dev));
+    RUN_GROUP(silhouette_quality::CheckLitCompositeTakesTheNearestDepthTap(h.dev));
     RUN_GROUP(grazing_upsample::CheckGrazingGroundUpsample(h.dev));
     RUN_GROUP(glow_upsample::CheckGlowBetweenGrazingTaps(h.dev));
     RUN_GROUP(god_ray_quality::CheckGodRays(h.dev));

@@ -453,6 +453,10 @@ void DescribeLightPool(const LocalLightInputs& lights, uint32_t uploaded, char* 
         written += static_cast<size_t>(std::snprintf(text + written, size - written,
                                                      ", %u spell candidates, %u too small for a spell slot",
                                                      lights.spellCandidateCount, lights.skippedSmallSpells));
+    if (lights.mergedTwins && written < size)
+        written += static_cast<size_t>(std::snprintf(text + written, size - written,
+                                                     ", %u twin lights merged into their neighbours",
+                                                     lights.mergedTwins));
     if ((lights.skippedDisabled || lights.skippedNonPoint) && written < size)
         written += static_cast<size_t>(std::snprintf(text + written, size - written,
                                                      ", %u disabled and %u non-point nodes skipped",
@@ -490,12 +494,12 @@ float CameraDistance(const LocalPointLight& light, const float* camera)
 void LogUploadedLight(uint32_t index, const LocalPointLight& light, const float* camera)
 {
     VF_LOG_DEBUG("  local light %u (%s): at (%.2f %.2f %.2f), %.1f yd; diffuse (%.4g %.4g %.4g), attenuation %.4g "
-                 "%.4g %.4g, enabled %u; uploaded (%.4g %.4g %.4g), reach %.1f yd",
+                 "%.4g %.4g, enabled %u; uploaded (%.4g %.4g %.4g), reach %.1f yd, from %u client lights",
                  index, light.source == LocalLightSource::Spell ? "spell" : "lamp", light.position[0],
                  light.position[1], light.position[2], CameraDistance(light, camera),
                  light.color[0], light.color[1], light.color[2], light.attenuation[0], light.attenuation[1],
                  light.attenuation[2], light.enabled, light.uploadedColor[0], light.uploadedColor[1],
-                 light.uploadedColor[2], light.cutoff);
+                 light.uploadedColor[2], light.cutoff, light.mergedLights);
 }
 
 struct CharacterMask

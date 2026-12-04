@@ -20,7 +20,14 @@ them. Thin silhouettes that every tap misses are marched at full resolution, on 
 the composite's first pass discards the pixels without a matching tap and marks the others in the stencil of a
 `D24S8` surface the fog creates for this, and the same shader then draws the unmarked pixels (the flag is `c97.w`).
 The image is the one-pass image; the march of a few scattered pixels no longer holds up the pixels shaded beside
-them. Multisampled devices keep the one pass. Where a local light's sphere meets the ray
+them. Multisampled devices keep the one pass. Before that march, for a pixel off the taps' plane, the lit composites
+(any with local lights) look around the footprint: they average the twelve low-resolution taps around the four
+bilinear ones that lie on the pixel's surface (same depth class, within 2% or 0.5 yd), weighted by depth difference and
+distance, and else take the tap of the same depth class nearest in depth if it lies within 25% of the pixel's depth;
+only the rest march with every light. A leaf before the distant background still marches. Pixels on the taps' plane
+(grazing ground) keep the paths below. LuxVelum, which has no plane test there, reported the fog at Darkshire at night
+with eight lamps going from 8.53 to 3.21 ms with no visible change; not measured here. Where a local light's sphere
+meets the ray
 of a pixel on the taps' plane, the shadowed lit composites outside authored noise (`LightShafts=1`) no longer march it
 again: they interpolate the taps with each tap's own light glow taken out and add the pixel's own glow back. The glow
 along a ray is a quadrature of the march's light scattering over the light's chord, clipped to the ray, in four pieces

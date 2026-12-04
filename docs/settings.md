@@ -58,7 +58,7 @@ comments describe every key. In the game, `Ctrl+F7` opens the same settings in a
 | `LiquidDepth` | 1 | Water surfaces write depth so fog uses their distance (always on while modern water is drawn) |
 | `Multisampling` | 1 | Keep the game's Multisampling when its depth can be copied; 0 = multisampling off (see below) |
 | `DxvkAmdVendor` | 1 | NVIDIA behind DXVK: ask DXVK to report AMD (`d3d9.customVendorId = 1002`) so it offers `RESZ` for multisampling (restart; see [Steam Deck and DXVK](steam-deck.md)) |
-| `DebugView` | 0 | 1 radiance, 2 transmittance, 3 linear depth, 4 upsample path (blue matching taps, green between taps, red marched again) |
+| `DebugView` | 0 | 1 radiance, 2 transmittance, 3 linear depth, 4 upsample path (blue matching taps, green between taps, cyan taps around the footprint, red marched again) |
 | `SunMarker` | 0 | Red dot where the light direction projects |
 | `LogLevel` | 1 | 0 errors, 1 info (frame summary with the fog's GPU time, depth probe; see [Log](log.md)), 2 debug |
 | `Water` | 0 | Modern water; 0 = the client's own water |
