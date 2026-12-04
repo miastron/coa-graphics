@@ -496,8 +496,17 @@ bool DrawWater(Config& c)
                       "Small waves washing in and out at the waterline, 0 = a still waterline");
     changed |= Slider(c, &Config::waterReflections, "Reflections", "%.2f",
                       "Reflections of the sky and the scene, 0 = none");
+    changed |= Slider(c, &Config::waterReflectionWaviness, "Reflection waviness", "%.2f",
+                      "How much the waves bend the reflections, without changing the waves themselves: lower is "
+                      "calmer and clearer, 0 = a mirror even on rough water, 1 = every wave bends them");
     changed |= Slider(c, &Config::waterSpecular, "Sun highlight", "%.2f",
                       "Highlight of the sun or moon on the water, 0 = none");
+    changed |= Slider(c, &Config::waterMoonGlint, "Moon highlight", "%.2f",
+                      "The moon's highlight on the water at night, on top of Sun highlight: the night's light is "
+                      "dim, while the moon's disc is bright. 1 = as dim as the night's light");
+    changed |= Slider(c, &Config::waterGlintWidth, "Highlight width", "%.2f",
+                      "How wide the sun's or moon's highlight spreads sideways on the water, for discs that look "
+                      "larger in the sky; it leaves the streak's length alone. 1 = the disc's own width");
     changed |= Slider(c, &Config::waterClarity, "Clarity", "%.2f",
                       "How far you see into the water; larger is clearer", ImGuiSliderFlags_Logarithmic);
     changed |= Slider(c, &Config::waterZoneColors, "Zone colours", "%.2f",

@@ -58,6 +58,30 @@ constexpr UINT kMirroredShoreRows = 8;
 constexpr int kShoreColourTolerance = 3;
 constexpr float kMaxShoreReflectionFraction = 0.02f;
 constexpr float kRoughTileAmplitude = 30000.0f;
+constexpr float kFullReflectionWaviness = 1.0f;
+constexpr float kGlintSunElevation = 0.1f;
+constexpr float kGlintVisibleLuma = 0.02f;
+constexpr float kMinGlintWidening = 1.5f;
+constexpr float kMaxGlintLengthening = 1.25f;
+constexpr double kMaxFoggedGlintFraction = 0.8;
+constexpr Vec3 kRoughReflectionEye = {95, -37, 2.5f};
+constexpr Vec3 kRoughReflectionTarget = {140, -37, 0};
+constexpr float kMaxCalmReflectionDepartureRatio = 0.75f;
+constexpr uint32_t kSyntheticSkyColour = 0xFF00FF00;
+constexpr int kSyntheticSkyTolerance = 8;
+constexpr float kReflectionEdgeFadeWidth = 0.15f;
+constexpr float kMinSkyOnlySyntheticFraction = 0.9f;
+constexpr float kMaxScreenSyntheticFraction = 0.05f;
+constexpr int kSkyOnlyWaterQuality = 1;
+constexpr int kScreenReflectionWaterQuality = 2;
+constexpr DWORD kNearPoleColour = 0xFFD020A0;
+constexpr Vec3 kNearPoleMin = {45, -1, kBasinFloorZ};
+constexpr Vec3 kNearPoleMax = {47, 1, 20};
+constexpr float kWaterBeyondPoleX = 60.0f;
+constexpr int kNearPoleTolerance = 12;
+constexpr float kMaxNearPoleReflectionFraction = 0.0005f;
+constexpr Vec3 kLowCameraEye = {0, 0, 2.5f};
+constexpr Vec3 kLowCameraTarget = {100, 2, 7};
 constexpr float kRoughTileWindMultiplier = 3.0f;
 constexpr float kFoamEverywhereRange = 10000.0f;
 constexpr float kDimFoamTint = 0.25f;
@@ -2275,6 +2299,127 @@ FogParams DarkFogBeforeBrightDistantFog()
     return fog;
 }
 
+struct GlintShape
+{
+    double energy = 0.0;
+    UINT columns = 0;
+    UINT rows = 0;
+};
+
+GlintShape MeasureGlint(const Image& lit, const Image& unlit)
+{
+    GlintShape shape;
+    std::vector<bool> columns(lit.w, false);
+    std::vector<bool> rows(lit.h, false);
+    for (UINT y = 0; y < lit.h; ++y)
+        for (UINT x = 0; x < lit.w; ++x)
+        {
+            const float glint = lit.Luma(x, y) - unlit.Luma(x, y);
+            if (glint <= 0.0f)
+                continue;
+            shape.energy += glint;
+            if (glint >= kGlintVisibleLuma)
+                columns[x] = rows[y] = true;
+        }
+    shape.columns = static_cast<UINT>(std::count(columns.begin(), columns.end(), true));
+    shape.rows = static_cast<UINT>(std::count(rows.begin(), rows.end(), true));
+    return shape;
+}
+
+WaterView LowSunAheadView()
+{
+    WaterView view = DefaultWaterView();
+    const float horizontal = std::sqrt(1.0f - kGlintSunElevation * kGlintSunElevation);
+    view.in.toLight[0] = horizontal;
+    view.in.toLight[1] = 0.0f;
+    view.in.toLight[2] = kGlintSunElevation;
+    view.in.lightIsMoon = false;
+    return view;
+}
+
+Config GlintOnlyConfig(const Config& base)
+{
+    Config glint = WaterConfig(base);
+    glint.waterWaves = 0.0f;
+    glint.waterReflections = 0.0f;
+    glint.waterFoam = 0.0f;
+    glint.waterShoreFoam = 0.0f;
+    glint.waterShoreWaves = 0.0f;
+    glint.density = 0.0f;
+    return glint;
+}
+
+GlintShape RenderGlint(BasinClient& client, Config cfg, float width)
+{
+    WaterFrame frame;
+    cfg.waterSpecular = 0.0f;
+    vf_test_set_config(&cfg);
+    const WaterFrameResult unlit = client.Render(frame);
+    cfg.waterSpecular = 1.0f;
+    cfg.waterGlintWidth = width;
+    vf_test_set_config(&cfg);
+    const WaterFrameResult lit = client.Render(frame);
+    return unlit.began && lit.began ? MeasureGlint(lit.image, unlit.image) : GlintShape{};
+}
+
+void CheckGlintWidensSidewaysOnly(Harness& h, const Config& base)
+{
+    vf_test_disable_wave_simulation(1);
+    BasinClient client(h, LowSunAheadView());
+    const Config glint = GlintOnlyConfig(base);
+    const GlintShape narrow = RenderGlint(client, glint, 1.0f);
+    const GlintShape wide = RenderGlint(client, glint, Config().waterGlintWidth);
+    vf_test_disable_wave_simulation(0);
+    std::printf("     sun glint: %u columns by %u rows at WaterGlintWidth 1, %u by %u at %.2f\n", narrow.columns,
+                narrow.rows, wide.columns, wide.rows, Config().waterGlintWidth);
+    Check(narrow.columns > 0 && wide.columns >= narrow.columns * kMinGlintWidening &&
+              wide.rows <= narrow.rows * kMaxGlintLengthening,
+          "WaterGlintWidth widens the sun's glint across the view and leaves the streak's length alone");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
+}
+
+void CheckGlintFadesInFog(Harness& h, const Config& base)
+{
+    vf_test_disable_wave_simulation(1);
+    BasinClient client(h, LowSunAheadView());
+    Config glint = GlintOnlyConfig(base);
+    glint.exposure = 1.0f;
+    const GlintShape clear = RenderGlint(client, glint, Config().waterGlintWidth);
+    const FogParams layered = DarkFogBeforeBrightDistantFog();
+    vf_test_force_fog_params(&layered);
+    glint.density = 1.0f;
+    const GlintShape fogged = RenderGlint(client, glint, Config().waterGlintWidth);
+    vf_test_force_fog_params(nullptr);
+    vf_test_disable_wave_simulation(0);
+    std::printf("     sun glint energy %.1f in clear air, %.1f through fog toward the sun\n", clear.energy,
+                fogged.energy);
+    Check(clear.energy > 0.0 && fogged.energy < clear.energy * kMaxFoggedGlintFraction,
+          "the water's glint dims with the fog between the water and the sun, as the sky reflection does");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
+}
+
+void CheckGlintTakesTheSunSpriteHue(Harness& h, const Config& base)
+{
+    vf_test_disable_wave_simulation(1);
+    const WaterView view = LowSunAheadView();
+    WaterView otherSprite = view;
+    otherSprite.in.sunColor = kOtherSunColour;
+    BasinClient reference(h, view);
+    BasinClient sprite(h, otherSprite);
+    const Config glint = GlintOnlyConfig(base);
+    vf_test_set_config(&glint);
+    WaterFrame frame;
+    const WaterFrameResult a = reference.Render(frame);
+    const WaterFrameResult b = sprite.Render(frame);
+    vf_test_disable_wave_simulation(0);
+    Check(a.began && b.began && !SameImage(a.image, b.image),
+          "the sun's glint on the water takes the hue of the client's sun sprite colour (band 9)");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
+}
+
 void CheckSkyReflectionsLayerTheirFogInOrder(Harness& h, const Config& base)
 {
     const FogParams layered = DarkFogBeforeBrightDistantFog();
@@ -2413,8 +2558,9 @@ void CheckInteriorIgnoresSun(Harness& h, const Config& base)
 
 void CheckWaterFollowsTheDirectLight(Harness& h, const Config& base)
 {
-    const Config on = WaterConfig(base);
-    vf_test_set_config(&on);
+    Config withoutGlint = WaterConfig(base);
+    withoutGlint.waterSpecular = 0.0f;
+    vf_test_set_config(&withoutGlint);
     WaterView view = DefaultWaterView();
     WaterView otherSprite = view;
     otherSprite.in.sunColor = kOtherSunColour;
@@ -2428,7 +2574,10 @@ void CheckWaterFollowsTheDirectLight(Harness& h, const Config& base)
     const WaterFrameResult b = sprite.Render(lake);
     const WaterFrameResult c = direct.Render(lake);
     Check(a.began && SameImage(a.image, b.image) && !SameImage(a.image, c.image),
-          "water is lit by the client's direct light (band 0), not by the sun sprite colour (band 9)");
+          "water is lit by the client's direct light (band 0), not by the sun sprite colour (band 9), which tints "
+          "only the glint");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
 }
 
 bool MatchesColour(const unsigned char* bgr, DWORD colour)
@@ -2484,6 +2633,176 @@ void CheckGrazingReflectionsMissTheShore(Harness& h, const Config& base, const s
     const Config on = WaterConfig(base);
     vf_test_set_config(&on);
     AssignWaterData(MakeSyntheticWaterData());
+}
+
+double MeanReflectionDeparture(const Image& mask, const Image& reflected, const Image& mirror)
+{
+    double difference = 0.0;
+    size_t pixels = 0;
+    for (UINT y = 0; y < mask.h; ++y)
+        for (UINT x = 0; x < mask.w; ++x)
+        {
+            if (!IsMaskPixel(mask, x, y))
+                continue;
+            const unsigned char* bent = reflected.At(x, y);
+            const unsigned char* mirrored = mirror.At(x, y);
+            for (int channel = 0; channel < 3; ++channel)
+                difference += std::abs(bent[channel] - mirrored[channel]);
+            ++pixels;
+        }
+    return pixels ? difference / static_cast<double>(pixels) : 0.0;
+}
+
+void CheckCalmReflectionsBendLess(Harness& h, const Config& base, const std::wstring& outDir)
+{
+    const bool assigned = AssignWaterData(RoughWater());
+    BasinClient client(h, MakeWaterView(kRoughReflectionEye, kRoughReflectionTarget));
+    Config reflection = WaterConfig(base);
+    reflection.waterDebugView = kReflectionDebugView;
+    reflection.density = 0.0f;
+    vf_test_set_config(&reflection);
+    WaterFrame mask;
+    mask.calls = WaterCalls::None;
+    mask.opaqueMask = true;
+    const WaterFrameResult water = client.Render(mask);
+    WaterFrame pass;
+    const float wavinesses[] = {0.0f, Config().waterReflectionWaviness, kFullReflectionWaviness};
+    WaterFrameResult reflected[3];
+    bool began = true;
+    for (int i = 0; i < 3; ++i)
+    {
+        reflection.waterReflectionWaviness = wavinesses[i];
+        vf_test_set_config(&reflection);
+        reflected[i] = client.Render(pass);
+        began = began && reflected[i].began;
+    }
+    SaveImage(outDir, L"water-calm-reflection", reflected[1].image);
+    SaveImage(outDir, L"water-wavy-reflection", reflected[2].image);
+    const double shipped = MeanReflectionDeparture(water.image, reflected[1].image, reflected[0].image);
+    const double full = MeanReflectionDeparture(water.image, reflected[2].image, reflected[0].image);
+    std::printf("     rough water's reflection departs from the mirror by %.2f/255 per channel at waviness %.2f, "
+                "%.2f at %.2f\n",
+                shipped, wavinesses[1], full, wavinesses[2]);
+    Check(assigned && began && full > 0.0 && shipped > 0.0 && shipped <= full * kMaxCalmReflectionDepartureRatio,
+          "with WaterReflectionWaviness below 1, rough waves bend the reflection rays less: the reflections stay "
+          "closer to the mirror image");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
+    AssignWaterData(MakeSyntheticWaterData());
+}
+
+bool MirroredRayEndsInsideTheScreen(const WaterView& v, UINT x, UINT y)
+{
+    const Vec3 down = PixelRay(v, x + 0.5f, y + 0.5f);
+    const Vec3 up = {down.x, down.y, -down.z};
+    const float* m = v.view;
+    const float viewX = up.x * m[0] + up.y * m[4] + up.z * m[8];
+    const float viewY = up.x * m[1] + up.y * m[5] + up.z * m[9];
+    const float viewZ = up.x * m[2] + up.y * m[6] + up.z * m[10];
+    if (viewZ <= 0.0f)
+        return false;
+    const float u = 0.5f * (viewX / viewZ * v.proj[0] + v.proj[8] + 1.0f);
+    const float w = 0.5f * (1.0f - (viewY / viewZ * v.proj[5] + v.proj[9]));
+    return u > kReflectionEdgeFadeWidth && u < 1.0f - kReflectionEdgeFadeWidth && w > kReflectionEdgeFadeWidth &&
+           w < 1.0f - kReflectionEdgeFadeWidth;
+}
+
+float SyntheticSkyFraction(const WaterView& v, const Image& mask, const Image& reflected)
+{
+    size_t water = 0;
+    size_t synthetic = 0;
+    for (UINT y = 0; y < mask.h; ++y)
+        for (UINT x = 0; x < mask.w; ++x)
+        {
+            if (!IsMaskPixel(mask, x, y) || !MirroredRayEndsInsideTheScreen(v, x, y))
+                continue;
+            ++water;
+            synthetic += NearColour(reflected.At(x, y), kSyntheticSkyColour, kSyntheticSkyTolerance) ? 1 : 0;
+        }
+    return water ? static_cast<float>(synthetic) / static_cast<float>(water) : 1.0f;
+}
+
+WaterView LowCameraLookingUpView()
+{
+    return MakeWaterView(kLowCameraEye, kLowCameraTarget);
+}
+
+void CheckScreenReflectionsReplaceTheSyntheticSky(Harness& h, const Config& base, WaterView view, const char* camera)
+{
+    for (uint32_t& sky : view.water.skyColors)
+        sky = kSyntheticSkyColour;
+    BasinClient client(h, view);
+    Config reflection = WaterConfig(base);
+    reflection.waterDebugView = kReflectionDebugView;
+    reflection.density = 0.0f;
+    reflection.waterWaves = 0.0f;
+    vf_test_set_config(&reflection);
+    WaterFrame mask;
+    mask.calls = WaterCalls::None;
+    mask.opaqueMask = true;
+    const WaterFrameResult water = client.Render(mask);
+    WaterFrame pass;
+    reflection.waterQuality = kSkyOnlyWaterQuality;
+    vf_test_set_config(&reflection);
+    const WaterFrameResult skyOnly = client.Render(pass);
+    reflection.waterQuality = kScreenReflectionWaterQuality;
+    vf_test_set_config(&reflection);
+    const WaterFrameResult screen = client.Render(pass);
+    const float skyOnlyFraction = SyntheticSkyFraction(view, water.image, skyOnly.image);
+    const float screenFraction = SyntheticSkyFraction(view, water.image, screen.image);
+    std::printf("     %s: flat water whose mirrored ray ends inside the screen, reflecting the synthetic sky: %.1f%% "
+                "with sky reflections only, %.1f%% with screen reflections\n",
+                camera, skyOnlyFraction * 100.0f, screenFraction * 100.0f);
+    Check(skyOnly.began && screen.began && skyOnlyFraction >= kMinSkyOnlySyntheticFraction &&
+              screenFraction <= kMaxScreenSyntheticFraction,
+          "screen reflections whose ray stays inside the screen reflect the scene's own colours or the real sky, not "
+          "the synthetic sky");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
+}
+
+void CheckObjectsNearerThanTheWaterAreNotReflected(Harness& h, const Config& base, const WaterView& view,
+                                                   const char* camera)
+{
+    BasinClient client(h, view);
+    std::vector<SceneVertex> scene = BuildBasinScene();
+    AddBox(scene, kNearPoleMin, kNearPoleMax, kNearPoleColour);
+    client.UseScene(scene);
+    Config reflection = WaterConfig(base);
+    reflection.waterDebugView = kReflectionDebugView;
+    reflection.density = 0.0f;
+    reflection.waterQuality = kScreenReflectionWaterQuality;
+    reflection.waterReflectionWaviness = kFullReflectionWaviness;
+    vf_test_set_config(&reflection);
+    WaterFrame mask;
+    mask.calls = WaterCalls::None;
+    mask.opaqueMask = true;
+    const WaterFrameResult water = client.Render(mask);
+    WaterFrame pass;
+    const WaterFrameResult reflected = client.Render(pass);
+    size_t considered = 0;
+    size_t pole = 0;
+    for (UINT y = 0; y < water.image.h; ++y)
+        for (UINT x = 0; x < water.image.w; ++x)
+        {
+            if (!IsMaskPixel(water.image, x, y))
+                continue;
+            const Vec3 ray = PixelRay(view, x + 0.5f, y + 0.5f);
+            const float depth = ViewDepthOfPlane(view, ray, kWaterSurfaceZ);
+            const float worldX = view.eye.x - kGameLikeWorldOffset.x + ray.x * depth;
+            if (depth <= 0.0f || worldX < kWaterBeyondPoleX)
+                continue;
+            ++considered;
+            pole += NearColour(reflected.image.At(x, y), kNearPoleColour, kNearPoleTolerance) ? 1 : 0;
+        }
+    const float fraction = considered ? static_cast<float>(pole) / static_cast<float>(considered) : 1.0f;
+    std::printf("     %s: %zu of %zu water pixels beyond a pole nearer to the camera reflect the pole (%.2f%%)\n",
+                camera, pole, considered, fraction * 100.0f);
+    Check(reflected.began && considered > 0 && fraction <= kMaxNearPoleReflectionFraction,
+          "water farther from the camera than an object does not reflect that object, as the player's own character "
+          "and staff did in the water behind them");
+    const Config on = WaterConfig(base);
+    vf_test_set_config(&on);
 }
 
 SyntheticWaterData FoamCoveredLake(float tint)
@@ -2878,6 +3197,11 @@ void CheckWaterPass(Harness& h, const std::wstring& outDir, const std::string& w
     CheckInteriorIgnoresSun(h, base);
     CheckWaterFollowsTheDirectLight(h, base);
     CheckGrazingReflectionsMissTheShore(h, base, outDir);
+    CheckCalmReflectionsBendLess(h, base, outDir);
+    CheckScreenReflectionsReplaceTheSyntheticSky(h, base, DefaultWaterView(), "camera above the water");
+    CheckObjectsNearerThanTheWaterAreNotReflected(h, base, DefaultWaterView(), "camera above the water");
+    CheckObjectsNearerThanTheWaterAreNotReflected(h, base, LowCameraLookingUpView(),
+                                                  "low camera looking up past the pole at the far wall");
     CheckFoamTintsAreLinear(client, base);
     CheckSunsetFoamStaysBelowLitGround(h, base);
     CheckEndReportsWhatItShaded(h, client, base);
@@ -2898,6 +3222,9 @@ void CheckWaterPass(Harness& h, const std::wstring& outDir, const std::string& w
     CheckReflectionsCarryTheirSourcesFog(h, base);
     CheckSkyReflectionsCarryTheSkysFog(h, base);
     CheckSkyReflectionsLayerTheirFogInOrder(h, base);
+    CheckGlintWidensSidewaysOnly(h, base);
+    CheckGlintFadesInFog(h, base);
+    CheckGlintTakesTheSunSpriteHue(h, base);
     CheckCrestFoamAccumulates(client, base, waterMask.image);
     CheckEachWaveFoamLayerReadsItsChannel(client, base, waterMask.image);
     CheckResetKeepsWater(h, client, base);

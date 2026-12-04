@@ -9,6 +9,7 @@
 #include "renderer.h"
 #include "water_classify.h"
 #include "water_data.h"
+#include "water_glint.h"
 
 #include "ps_vw_depth.h"
 #include "ps_vw_depth_packed.h"
@@ -1273,6 +1274,13 @@ void WaterRenderer::FillClassConstants(ShadingConstants& c, const WaterPreset& p
     if (noSun)
         LinearColour(m_in.ambientColor, ambient);
 
+    float disc[3];
+    LinearColour(m_in.lightIsMoon ? m_in.directColor : m_in.sunColor, disc);
+    float direct[3];
+    LinearColour(m_in.directColor, direct);
+    float glint[3];
+    WaterGlintColour(direct, disc, m_in.lightIsMoon, kMoonLightScale, glint);
+    c.glintColour = {glint[0], glint[1], glint[2], WaterGlintDiscAlpha(m_cfg.waterGlintWidth)};
     c.light = {toLight[0], toLight[1], toLight[2], sunVisibility};
     c.sunColour = {sun[0], sun[1], sun[2], sunTransmission};
     c.ambient = {ambient[0], ambient[1], ambient[2], 0.0f};
@@ -1324,7 +1332,7 @@ void WaterRenderer::FillClassConstants(ShadingConstants& c, const WaterPreset& p
                    shoreWeight * kSwashFrontFoamPerShoreFoam};
     c.waveFoamScaling = {preset.waveFoamScaling[0], preset.waveFoamScaling[1], preset.waveFoamScaling[2], 0.0f};
     c.surfaceResponse = {preset.roughness[0], preset.roughness[1], preset.roughness[2] * m_cfg.waterReflections,
-                         m_cfg.waterSpecular};
+                         WaterGlintStrength(m_cfg.waterSpecular, m_cfg.waterMoonGlint, m_in.lightIsMoon)};
 
     float inverse[kWaterPresetTiles] = {};
     int tileCount = 0;
@@ -1337,8 +1345,8 @@ void WaterRenderer::FillClassConstants(ShadingConstants& c, const WaterPreset& p
         ++tileCount;
     }
     c.inverseTileSizes = {inverse[0], inverse[1], inverse[2], inverse[3]};
-    c.waveControl = {1.0f / static_cast<float>(std::max(tileCount, 1)), 0.0f, static_cast<float>(waterClass),
-                     static_cast<float>(m_cfg.waterDebugView)};
+    c.waveControl = {1.0f / static_cast<float>(std::max(tileCount, 1)), m_cfg.waterReflectionWaviness,
+                     static_cast<float>(waterClass), static_cast<float>(m_cfg.waterDebugView)};
     c.foamScroll = {ScrollOffset(seconds, 0, preset.waveFoam[1]), ScrollOffset(seconds, 1, preset.waveFoam[1]),
                     ScrollOffset(seconds, 0, preset.shoreFoam[3]), ScrollOffset(seconds, 1, preset.shoreFoam[3])};
     c.depthFoamScroll = {ScrollOffset(seconds, 0, preset.depthFadeFoam[3]),

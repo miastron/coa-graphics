@@ -165,3 +165,10 @@ imports it statically), ae9b6ef (a test for a shader family we do not have), hal
 - Taken: 15da4ea (with 75759b1 and 4c34c9f, README only), the grass shader assembly retried with plain decimals under Wine. Our `Assembled` lives in `GrassShaderRewriter::Build`; the harness injects the refusal with a fake compiler instead of a process-wide fault.
 - Taken: the net of 06f0dfb, acb0422, d474c29 and 0c3addb, `DxvkAmdVendor=1` by default (the owner approved). d474c29's attach-time form only; 06f0dfb's late hook is skipped. In-game effect unverified.
 - Taken: the net of 48aa9e4, ec0af3b and the TBCStart lamp part of e6fb0f7: on map 530 the camera's y below -2550 is a `TBCStart` region with `TBCStartDensity`, `TBCStartSkyColor` and `TBCStartLocalLights` (defaults 1, 0, 8). e6fb0f7's 2.5 is not used because it tuned a lamp gain our code no longer applies (region values set reach only); its build-id window title and BUILD.txt are not taken.
+- Water reflections: b9e7c8f, 628b558, 32c0748, af756ee, 6e43629, 3d9d630 as one net port (`WaterReflectionWaviness`
+  0.35; march stops and fades at every screen edge, ignores geometry nearer than the water, falls back to the scene
+  before the sky gradient). b9e7c8f's thickness-margin fade and our vertical-only fade are gone, as upstream; our
+  segmented reflection fog stays.
+- Water glint: 4f44302, 2bf46cd, 54f0746, acf1eb2, ad7ba64, d10aa68 as one net port (`WaterMoonGlint` 1.5 and
+  `WaterGlintWidth` 4.15, capped at 10, as LuxVelum ships them; glint in the sun sprite's hue, fogged toward the sky,
+  widened sideways only, soft core). Not taken: LuxVelum's glint shadow term (cGlintShadow), which we do not have.

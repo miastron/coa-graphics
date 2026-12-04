@@ -65,7 +65,7 @@ float4 main(float2 pixelIndex : VPOS) : COLOR0
     float3 foam = FoamLight(N, waves.foam.x) * foamAlbedo.rgb + inscatter;
     float3 colour = lerp(water, foam, foamAlbedo.a);
 
-    float3 R = ReflectedDirection(V, N);
+    float3 R = ReflectedDirection(V, ReflectionRayNormal(waves.moments.xy));
     float2 hitUv;
     float4 screenReflection = TraceScreenReflection(w, pixel, R, hitUv);
     float3 sky = 0;
@@ -74,15 +74,17 @@ float4 main(float2 pixelIndex : VPOS) : COLOR0
     [branch] if (screenReflection.a > 0)
         screenReflection.rgb = FoggedScreenReflection(w, R, screenReflection.rgb, hitUv);
     float3 reflected = lerp(sky, screenReflection.rgb, screenReflection.a);
+    [branch] if (WaterDebugView() > 0.5)
+        return float4(DebugColour(N, foamAlbedo, transmittance, reflected, ripples), 1);
+
     float3 environment = reflected * EnvironmentBrdf(envRoughness, NoV) * ReflectionStrength();
     float3 H = normalize(V + L);
     float environmentAttenuation = 1 - FresnelSchlick(dot(H, V)) * SunVisibility();
-    float3 sunSpecular = SunVisibility() * SunColour() * SpecularStrength() * SunGlint(sunRoughness, N, V, L);
-    colour += sunSpecular + environmentAttenuation * environment;
-
-    [branch] if (WaterDebugView() > 0.5)
-        return float4(DebugColour(N, foamAlbedo, transmittance, reflected, ripples), 1);
-    float3 encoded = LinearToGamma(colour);
+    colour += environmentAttenuation * environment;
+    float3 sunSpecular = SunVisibility() * GlintColour() * SpecularStrength() * SunGlint(sunRoughness, N, V, L) *
+                         GlintFogTransmittance(w, L);
+    colour += SoftGlint(sunSpecular);
+    float3 encoded = LinearToGamma(HueKeepingLimit(colour));
     [branch] if (StockFogApplies())
         encoded = lerp(StockFogColour(), encoded, StockFogVisibility(w.waterZ));
     float3 shore = WetShore(refraction.copied, w.columnDepth, swash.drawdown);

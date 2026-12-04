@@ -1,6 +1,7 @@
 #pragma once
 
 #include "water_classify.h"
+#include "water_glint.h"
 
 namespace water_settings_checks
 {
@@ -85,7 +86,9 @@ bool SameWaterSettings(const Config& a, const Config& b)
     return a.water == b.water && a.waterQuality == b.waterQuality && a.waterWaves == b.waterWaves &&
            a.waterWind == b.waterWind && a.waterFoam == b.waterFoam && a.waterShoreFoam == b.waterShoreFoam &&
            a.waterShoreWaves == b.waterShoreWaves && a.waterReflections == b.waterReflections &&
-           a.waterSpecular == b.waterSpecular && a.waterClarity == b.waterClarity &&
+           a.waterReflectionWaviness == b.waterReflectionWaviness && a.waterSpecular == b.waterSpecular &&
+           a.waterMoonGlint == b.waterMoonGlint && a.waterGlintWidth == b.waterGlintWidth &&
+           a.waterClarity == b.waterClarity &&
            a.waterZoneColors == b.waterZoneColors && a.waterRipples == b.waterRipples &&
            a.waterClientSplashes == b.waterClientSplashes && a.waterDebugView == b.waterDebugView;
 }
@@ -100,8 +103,9 @@ void CheckShippedWaterDefaults(const std::wstring& shippedIni)
     const std::vector<std::string> lines = IniLines(ReadText(shippedIni));
     const char* const shippedLines[] = {"Water=0",          "WaterQuality=2",     "WaterWaveRate=20", "WaterWaves=1.0",
                                         "WaterWind=2.0",    "WaterFoam=1.0",      "WaterShoreFoam=1.0",
-                                        "WaterShoreWaves=1.0", "WaterReflections=1.0",
-                                        "WaterSpecular=1.0", "WaterClarity=1.0", "WaterZoneColors=0.5",
+                                        "WaterShoreWaves=1.0", "WaterReflections=1.0", "WaterReflectionWaviness=0.35",
+                                        "WaterSpecular=1.0", "WaterMoonGlint=1.5", "WaterGlintWidth=4.15",
+                                        "WaterClarity=1.0", "WaterZoneColors=0.5",
                                         "WaterRipples=0.5", "WaterClientSplashes=0", "WaterDebugView=0"};
     int found = 0;
     for (const char* shipped : shippedLines)
@@ -183,6 +187,7 @@ void CheckWaterSettingClamps(const std::wstring& outDir, const std::wstring& shi
         {L"WaterWind", L"100"},     {L"WaterFoam", L"5"},        {L"WaterReflections", L"-1"},
         {L"WaterSpecular", L"9"},   {L"WaterClarity", L"0"},     {L"WaterZoneColors", L"2"},
         {L"WaterRipples", L"5"},    {L"WaterDebugView", L"42"},    {L"WaterClientSplashes", L"7"},
+        {L"WaterReflectionWaviness", L"3"}, {L"WaterMoonGlint", L"99"}, {L"WaterGlintWidth", L"99"},
     };
     for (const auto& key : outOfRange)
         WritePrivateProfileStringW(L"CoAGraphics", key[0], key[1], clampedIni.c_str());
@@ -195,7 +200,8 @@ void CheckWaterSettingClamps(const std::wstring& outDir, const std::wstring& shi
                 c.waterClarity, c.waterZoneColors, c.waterRipples, c.waterDebugView);
     Check(c.water && c.waterQuality == 3 && c.waterWaves == 0.0f && c.waterWind == 10.0f && c.waterFoam == 2.0f &&
               c.waterReflections == 0.0f && c.waterSpecular == 4.0f && c.waterClarity == 0.25f &&
-              c.waterZoneColors == 1.0f && c.waterRipples == 2.0f && c.waterDebugView == 6 && c.waterClientSplashes,
+              c.waterZoneColors == 1.0f && c.waterRipples == 2.0f && c.waterDebugView == 6 && c.waterClientSplashes &&
+              c.waterReflectionWaviness == 1.0f && c.waterMoonGlint == 10.0f && c.waterGlintWidth == 10.0f,
           "out-of-range water keys in the INI are clamped to their ranges");
 
     WritePrivateProfileStringW(L"CoAGraphics", L"WaterWaves", L"nan", clampedIni.c_str());
@@ -473,6 +479,37 @@ void CheckSliderDragLoggedOnce(size_t logStart)
           "dragging a slider in the settings window logs one settings line when the drag ends");
 }
 
+void CheckMoonGlintStrength()
+{
+    const float day = WaterGlintStrength(1.5f, 3.0f, false);
+    const float night = WaterGlintStrength(1.5f, 3.0f, true);
+    const float nightOff = WaterGlintStrength(1.5f, 0.0f, true);
+    std::printf("     glint strength: sun %.2f, moon %.2f, moon with WaterMoonGlint=0 %.2f\n", day, night, nightOff);
+    Check(day == 1.5f && night == 4.5f && nightOff == 0.0f,
+          "WaterMoonGlint multiplies the moon's highlight on the water on top of WaterSpecular and leaves the sun's "
+          "highlight alone");
+}
+
+void CheckGlintTakesTheDiscColour()
+{
+    const float direct[3] = {0.37f, 0.20f, 0.11f};
+    const float sunDisc[3] = {0.67f, 0.22f, 0.12f};
+    float day[3];
+    WaterGlintColour(direct, sunDisc, false, kMoonLightScale, day);
+    float night[3];
+    WaterGlintColour(direct, direct, true, kMoonLightScale, night);
+    std::printf("     sunset glint (%.3f %.3f %.3f) from direct (%.2f %.2f %.2f) and disc (%.2f %.2f %.2f); "
+                "night glint (%.3f %.3f %.3f)\n",
+                day[0], day[1], day[2], direct[0], direct[1], direct[2], sunDisc[0], sunDisc[1], sunDisc[2], night[0],
+                night[1], night[2]);
+    Check(std::fabs(GlintLuminance(day) - GlintLuminance(direct)) < 1.0e-5f &&
+              std::fabs(day[0] / day[1] - sunDisc[0] / sunDisc[1]) < 1.0e-4f &&
+              std::fabs(night[0] - direct[0] * kMoonLightScale) < 1.0e-6f &&
+              std::fabs(night[2] - direct[2] * kMoonLightScale) < 1.0e-6f,
+          "the sun's glint on the water takes the hue of the sun's disc with the brightness of the direct light, and "
+          "the moon's keeps the scaled moonlight");
+}
+
 void CheckWaterSettings(const std::wstring& outDir, const std::wstring& shippedIni)
 {
     CheckWaterLogPolicy();
@@ -487,5 +524,7 @@ void CheckWaterSettings(const std::wstring& outDir, const std::wstring& shippedI
     CheckWaterSettingsSave(outDir, shippedIni);
     CheckWaterSettingClamps(outDir, shippedIni);
     CheckLiquidClassification();
+    CheckMoonGlintStrength();
+    CheckGlintTakesTheDiscColour();
 }
 }
