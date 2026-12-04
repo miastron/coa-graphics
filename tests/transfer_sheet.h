@@ -535,7 +535,7 @@ float OpticalDepth(float opacity)
 FogMeasure MeasuredFog(const FogData& data, const Context& context, const Config& settings)
 {
     const FrameInputs in = ContextInputs(context, CameraBehindTheCharacter(context));
-    const Config regional = ConfigForMap(settings, in.mapId);
+    const Config regional = ConfigForPlace(settings, CameraPlace(in));
     AuthoredFog authored = {};
     const bool resolved = regional.dataMode == 1 &&
                           data.Resolve(in.mapId, in.camPos, in.dayFraction, in.lightParams, authored);
@@ -864,7 +864,7 @@ void AddLamp(FrameInputs& in, const Context& context, const Config& settings)
     PlaceLight(lamp, context, kLampLight);
     std::memcpy(lamp.color, performance_scene::kElwynnLampColor, sizeof(lamp.color));
     std::memcpy(lamp.attenuation, performance_scene::kElwynnLampAttenuation, sizeof(lamp.attenuation));
-    engine::SelectLocalPointLight(in.localLights, lamp, in.camPos, LocalLightUpload(settings, in.mapId));
+    engine::SelectLocalPointLight(in.localLights, lamp, in.camPos, LocalLightUpload(settings, CameraPlace(in)));
 }
 
 void AddSpellLight(FrameInputs& in, const Context& context, const Config& settings)
@@ -877,7 +877,7 @@ void AddSpellLight(FrameInputs& in, const Context& context, const Config& settin
     spell.attenuation[0] = 1.0f;
     spell.attenuation[2] = (1.0f / kLocalPointLightContributionCutoff - 1.0f) / (kSpellReach * kSpellReach);
     spell.source = LocalLightSource::Spell;
-    engine::SelectLocalPointLight(in.localLights, spell, in.camPos, LocalLightUpload(settings, in.mapId));
+    engine::SelectLocalPointLight(in.localLights, spell, in.camPos, LocalLightUpload(settings, CameraPlace(in)));
 }
 
 enum class Lights

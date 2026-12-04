@@ -683,7 +683,9 @@ void Renderer::LogLightChange(const FrameInputs& in, const AuthoredFog& fog, boo
     uint32_t signature = (authored ? 0x80000000u : 0u) ^ LoggedLightsSignature(fog);
     signature = signature * 31u + loggedStormStep;
     signature = signature * 31u + static_cast<uint32_t>(selection.screenEffectSlot);
+    const MapRegion region = RegionOf(CameraPlace(in));
     signature ^= static_cast<uint32_t>(in.mapId) << 20;
+    signature = signature * 31u + static_cast<uint32_t>(region);
     if (m_lightsLogged && signature == m_lightSignature)
         return;
     m_lightsLogged = true;
@@ -696,18 +698,19 @@ void Renderer::LogLightChange(const FrameInputs& in, const AuthoredFog& fog, boo
                                   fog.lightIds[i], fog.lightWeights[i]);
     if (!authored && fog.lightCount == 0)
     {
-        VF_LOG_INFO("map %d at (%.0f %.0f %.0f): no Classic fog data, derived layers", in.mapId, in.camPos[0],
-                    in.camPos[1], in.camPos[2]);
+        VF_LOG_INFO("map %d (%s) at (%.0f %.0f %.0f): no Classic fog data, derived layers", in.mapId,
+                    RegionName(region), in.camPos[0], in.camPos[1], in.camPos[2]);
         return;
     }
     if (!authored)
     {
-        VF_LOG_INFO("map %d at (%.0f %.0f %.0f): Classic lights %s (coverage %.2f) without Classic fog, derived layers",
-                    in.mapId, in.camPos[0], in.camPos[1], in.camPos[2], lights, fog.coverage);
+        VF_LOG_INFO("map %d (%s) at (%.0f %.0f %.0f): Classic lights %s (coverage %.2f) without Classic fog, "
+                    "derived layers",
+                    in.mapId, RegionName(region), in.camPos[0], in.camPos[1], in.camPos[2], lights, fog.coverage);
         return;
     }
-    VF_LOG_INFO("map %d at (%.0f %.0f %.0f): Classic lights %s, %d layers, storm %.1f, screen effect slot %d",
-                in.mapId, in.camPos[0], in.camPos[1], in.camPos[2], lights, fog.layerCount,
+    VF_LOG_INFO("map %d (%s) at (%.0f %.0f %.0f): Classic lights %s, %d layers, storm %.1f, screen effect slot %d",
+                in.mapId, RegionName(region), in.camPos[0], in.camPos[1], in.camPos[2], lights, fog.layerCount,
                 loggedStormStep / kLoggedStormBlendSteps, selection.screenEffectSlot);
 }
 
@@ -757,7 +760,7 @@ void Renderer::LogUploadedLocalLights(const FrameInputs& in, const Config& cfg, 
     const float* colour = lights[brightest].uploadedColor;
     char pool[kCaptureRejectionText];
     DescribeLightPool(in.localLights, uploaded, pool, sizeof(pool));
-    const PointLightUpload upload = LocalLightUpload(cfg, in.mapId);
+    const PointLightUpload upload = LocalLightUpload(cfg, CameraPlace(in));
     const uint32_t spells = SpellLightCount(in.localLights, uploaded);
     VF_LOG_INFO("local lights: %u uploaded (%u lamps, %u spells of %u spell slots), brightest %s (%.4g %.4g %.4g), "
                 "nearest %.1f yd, reach x%.3g%s",
@@ -1510,10 +1513,11 @@ void Renderer::LogFrameSummary(IDirect3DDevice9* dev, long long now, const Frame
                 in.dayFraction, in.lightIsMoon ? "moon" : "sun", in.toLight[0], in.toLight[1], in.toLight[2],
                 toLightInView[0], toLightInView[1], toLightInView[2], fog.lightVisibility, fog.lightAboveHorizon,
                 sunPx[0], sunPx[1], rayStrength);
-    VF_LOG_INFO("  map %d fog %08X start %.1f end %.1f zone %.1f sun %08X direct %08X ambient %08X refZ %.1f "
+    VF_LOG_INFO("  map %d (%s) fog %08X start %.1f end %.1f zone %.1f sun %08X direct %08X ambient %08X refZ %.1f "
                 "glow %.2f, direct light vs Classic %.2f",
-                in.mapId, in.fogColor, in.fogStart, in.fogEnd, in.zoneFogDistance, in.sunColor, in.directColor,
-                in.ambientColor, fog.referenceZ, in.clientGlowAmount, fog.directLightMatch);
+                in.mapId, RegionName(RegionOf(CameraPlace(in))), in.fogColor, in.fogStart, in.fogEnd,
+                in.zoneFogDistance, in.sunColor, in.directColor, in.ambientColor, fog.referenceZ, in.clientGlowAmount,
+                fog.directLightMatch);
     char localPoints[32] = "not captured";
     if (cfg.localLights)
         std::snprintf(localPoints, sizeof(localPoints), "%u", in.localLights.pointLightCount);
@@ -1667,7 +1671,7 @@ bool Renderer::Render(IDirect3DDevice9* dev, const SceneDepth& depth, const Fram
     if (!EnsureShaders(dev) || !EnsureStateBlock(dev))
         return false;
     return WithClientStateSaved(dev, depth, [&](IDirect3DSurface9* target, const D3DSURFACE_DESC& depthDesc) {
-        return RenderPasses(dev, depth, target, depthDesc, in, ConfigForMap(cfg, in.mapId), pass);
+        return RenderPasses(dev, depth, target, depthDesc, in, ConfigForPlace(cfg, CameraPlace(in)), pass);
     });
 }
 

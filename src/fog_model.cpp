@@ -52,7 +52,8 @@ constexpr float kReferenceFarTarget = 200.0f;
 constexpr float kMinFogHueLuminance = 1.0e-4f;
 constexpr float kDirectLightTintShare = 0.25f;
 constexpr float kNoLimit = 1.0e9f;
-constexpr int kOutlandMap = 530;
+constexpr int kExpansion01Map = 530;
+constexpr float kOutlandMinY = -2550.0f;
 constexpr int kNorthrendMap = 571;
 constexpr float kClearSkyReferenceUpward = 0.005f;
 constexpr float kMaxClearSky = 0.9999f;
@@ -379,6 +380,8 @@ float RegionSkyColorShare(const Config& cfg, MapRegion region)
         return cfg.outlandSkyColor;
     case MapRegion::Northrend:
         return cfg.northrendSkyColor;
+    case MapRegion::TBCStart:
+        return cfg.tbcStartSkyColor;
     default:
         return cfg.azerothSkyColor;
     }
@@ -411,6 +414,8 @@ float RegionLocalLights(const Config& cfg, MapRegion region)
         return cfg.outlandLocalLights;
     case MapRegion::Northrend:
         return cfg.northrendLocalLights;
+    case MapRegion::TBCStart:
+        return cfg.tbcStartLocalLights;
     default:
         return cfg.azerothLocalLights;
     }
@@ -424,6 +429,8 @@ float RegionDensity(const Config& cfg, MapRegion region)
         return cfg.outlandDensity;
     case MapRegion::Northrend:
         return cfg.northrendDensity;
+    case MapRegion::TBCStart:
+        return cfg.tbcStartDensity;
     default:
         return cfg.azerothDensity;
     }
@@ -495,7 +502,7 @@ FogParams BuildFogParams(const FrameInputs& in, const Config& cfg, const Authore
     {
         p.directLightMatch = ClientToClassicDirectLight(*authored, p.lightColor, p.linear);
         AuthoredLayers(*authored, cfg, p, scatter * p.directLightMatch, p.layers, p.noise);
-        const float skyShare = std::clamp(RegionSkyColorShare(cfg, RegionOfMap(in.mapId)), 0.0f, 1.0f);
+        const float skyShare = std::clamp(RegionSkyColorShare(cfg, RegionOf(CameraPlace(in))), 0.0f, 1.0f);
         if (skyShare > 0.0f)
             TakeClientFogHue(fogColor, skyShare, p.layers);
         HaloHue(*authored, p.rayColor);
@@ -513,18 +520,43 @@ FogParams BuildFogParams(const FrameInputs& in, const Config& cfg, const Authore
     return p;
 }
 
-MapRegion RegionOfMap(int mapId)
+MapPlace PlaceOf(int mapId, const float* position)
 {
-    if (mapId == kOutlandMap)
-        return MapRegion::Outland;
-    if (mapId == kNorthrendMap)
+    return {mapId, position[1]};
+}
+
+MapPlace CameraPlace(const FrameInputs& in)
+{
+    return PlaceOf(in.mapId, in.camPos);
+}
+
+MapRegion RegionOf(const MapPlace& place)
+{
+    if (place.mapId == kExpansion01Map)
+        return place.y < kOutlandMinY ? MapRegion::TBCStart : MapRegion::Outland;
+    if (place.mapId == kNorthrendMap)
         return MapRegion::Northrend;
     return MapRegion::Azeroth;
 }
 
-bool UsesFogData(const Config& cfg, int mapId)
+const char* RegionName(MapRegion region)
 {
-    switch (RegionOfMap(mapId))
+    switch (region)
+    {
+    case MapRegion::Outland:
+        return "Outland";
+    case MapRegion::Northrend:
+        return "Northrend";
+    case MapRegion::TBCStart:
+        return "TBCStart";
+    default:
+        return "Azeroth";
+    }
+}
+
+bool UsesFogData(const Config& cfg, const MapPlace& place)
+{
+    switch (RegionOf(place))
     {
     case MapRegion::Outland:
         return cfg.outlandClassicFog != 0;
@@ -535,11 +567,11 @@ bool UsesFogData(const Config& cfg, int mapId)
     }
 }
 
-Config ConfigForMap(const Config& cfg, int mapId)
+Config ConfigForPlace(const Config& cfg, const MapPlace& place)
 {
     Config regional = cfg;
-    regional.density = cfg.density * RegionDensity(cfg, RegionOfMap(mapId));
-    if (!UsesFogData(cfg, mapId))
+    regional.density = cfg.density * RegionDensity(cfg, RegionOf(place));
+    if (!UsesFogData(cfg, place))
         regional.dataMode = 0;
     return regional;
 }
@@ -557,11 +589,11 @@ uint32_t SpellLightSlotsOf(const Config& cfg)
     return static_cast<uint32_t>(std::clamp(cfg.spellLightSlots, 0, static_cast<int>(kMaxSpellLights)));
 }
 
-PointLightUpload LocalLightUpload(const Config& cfg, int mapId)
+PointLightUpload LocalLightUpload(const Config& cfg, const MapPlace& place)
 {
     return {ScattersInLinearLight(cfg) && cfg.decodeLightColours, cfg.localLightIntensity,
             cfg.spellLights ? cfg.spellLightIntensity : 0.0f, cfg.lightsFollowObjects,
-            RegionLocalLights(cfg, RegionOfMap(mapId)), SpellLightSlotsOf(cfg)};
+            RegionLocalLights(cfg, RegionOf(place)), SpellLightSlotsOf(cfg)};
 }
 
 float LocalLightGlowGain(const FogParams& fog, const LocalPointLight& light, float distance)

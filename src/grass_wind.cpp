@@ -12,8 +12,11 @@
 #include "log.h"
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -48,6 +51,10 @@ constexpr const char* kAlphaPassThrough = "movo1.w,v2.w";
 const char* const kAlphaRestore = "    sge o1.w, v2.w, c39.y\n";
 const char* const kGrassSignature[] = {"defc13,0,1,0,0", "dcl_normalv1", "dcl_colorv2", "dcl_texcoordv3",
                                        "addr0,r0,c3", kAlphaPassThrough};
+
+constexpr int kPlainDecimalDigits = 20;
+constexpr size_t kPlainDecimalLength = 64;
+constexpr const char* kErrorLinePrefix = "Line ";
 
 constexpr size_t kStockVariants = 3;
 constexpr uint32_t kStockLengths20[kStockVariants] = {552, 644, 788};
@@ -292,6 +299,100 @@ std::string BlobText(ID3DBlob* blob)
     return std::string(static_cast<const char*>(blob->GetBufferPointer()), blob->GetBufferSize());
 }
 
+std::string SourceLine(const std::string& source, const std::string& message)
+{
+    const size_t at = message.find(kErrorLinePrefix);
+    if (at == std::string::npos)
+        return {};
+    const long number = std::strtol(message.c_str() + at + std::strlen(kErrorLinePrefix), nullptr, 10);
+    size_t start = 0;
+    for (long line = 1; line < number && start != std::string::npos; ++line)
+    {
+        start = source.find('\n', start);
+        start = start == std::string::npos ? start : start + 1;
+    }
+    if (number < 1 || start == std::string::npos)
+        return {};
+    return source.substr(start, source.find('\n', start) - start);
+}
+
+bool StartsANumber(const std::string& text, size_t at)
+{
+    const auto isDigit = [&](size_t i) { return i < text.size() && std::isdigit(static_cast<unsigned char>(text[i])); };
+    const bool signedDigit = (text[at] == '-' || text[at] == '+') && isDigit(at + 1);
+    if (!isDigit(at) && !signedDigit)
+        return false;
+    if (at == 0)
+        return true;
+    const unsigned char before = static_cast<unsigned char>(text[at - 1]);
+    return !std::isalnum(before) && before != '_' && before != '.';
+}
+
+std::string PlainDecimal(double value)
+{
+    char text[kPlainDecimalLength];
+    std::snprintf(text, sizeof(text), "%.*f", kPlainDecimalDigits, value);
+    std::string plain = text;
+    std::replace(plain.begin(), plain.end(), ',', '.');
+    const size_t point = plain.find('.');
+    if (point == std::string::npos)
+        return plain;
+    const size_t last = plain.find_last_not_of('0');
+    plain.erase(std::max(last, point + 1) + 1);
+    return plain;
+}
+
+bool AssembleInto(const ShaderCompiler& compiler, const std::string& source, std::vector<DWORD>& code,
+                  std::string& message)
+{
+    ID3DBlob* assembled = nullptr;
+    ID3DBlob* errors = nullptr;
+    const HRESULT result =
+        compiler.assemble(source.c_str(), source.size(), "grassMotion", nullptr, nullptr, 0, &assembled, &errors);
+    message = errors ? BlobText(errors) : "no message";
+    if (errors)
+        errors->Release();
+    if (FAILED(result) || !assembled)
+    {
+        if (assembled)
+            assembled->Release();
+        return false;
+    }
+    code.resize(assembled->GetBufferSize() / sizeof(DWORD));
+    std::memcpy(code.data(), assembled->GetBufferPointer(), code.size() * sizeof(DWORD));
+    assembled->Release();
+    return true;
+}
+
+void LogAssemblyFailure(const char* attempt, size_t bytes, const std::string& source, const std::string& message)
+{
+    const std::string line = SourceLine(source, message);
+    VF_LOG_ERROR("grass wind: the stock grass vertex shader (%u bytes) did not assemble with its motion%s: %s%s%s",
+                 static_cast<unsigned>(bytes), attempt, message.c_str(), line.empty() ? "" : "; the line reads: ",
+                 line.c_str());
+}
+
+bool AssembledWithRetry(const ShaderCompiler& compiler, const std::string& source, size_t bytes,
+                        std::vector<DWORD>& code)
+{
+    std::string message;
+    if (AssembleInto(compiler, source, code, message))
+        return true;
+    LogAssemblyFailure("", bytes, source, message);
+    const std::string plain = WithoutExponentFloats(source);
+    if (plain == source)
+        return false;
+    if (!AssembleInto(compiler, plain, code, message))
+    {
+        LogAssemblyFailure(" with its floats written without exponents", bytes, plain, message);
+        return false;
+    }
+    VF_LOG_INFO("grass wind: the stock grass vertex shader (%u bytes) assembled with its floats written without "
+                "exponents",
+                static_cast<unsigned>(bytes));
+    return true;
+}
+
 float Clamped(float v, float lo, float hi)
 {
     return std::min(std::max(v, lo), hi);
@@ -451,6 +552,28 @@ bool GrassWindCodeMatches(const ClientCodeView& code)
 }
 }
 
+std::string WithoutExponentFloats(const std::string& source)
+{
+    std::string plain;
+    plain.reserve(source.size());
+    for (size_t at = 0; at < source.size();)
+    {
+        if (!StartsANumber(source, at))
+        {
+            plain += source[at++];
+            continue;
+        }
+        char* end = nullptr;
+        const double value = std::strtod(source.c_str() + at, &end);
+        const size_t length = static_cast<size_t>(end - (source.c_str() + at));
+        const std::string written = source.substr(at, length ? length : 1);
+        const bool exponent = written.find_first_of("eE") != std::string::npos;
+        plain += exponent ? PlainDecimal(value) : written;
+        at += written.size();
+    }
+    return plain;
+}
+
 ShaderCompiler LoadSystemShaderCompiler()
 {
     HMODULE module = GetModuleHandleA(kShaderCompilerName);
@@ -545,26 +668,9 @@ std::vector<DWORD> GrassShaderRewriter::Build(const DWORD* code, size_t tokens, 
         return {};
     }
     source.insert(version, kMotionPrologue);
-    ID3DBlob* assembled = nullptr;
-    ID3DBlob* errors = nullptr;
-    const HRESULT result =
-        m_compiler.assemble(source.c_str(), source.size(), "grassMotion", nullptr, nullptr, 0, &assembled, &errors);
-    if (FAILED(result) || !assembled)
-    {
-        VF_LOG_ERROR("grass wind: the stock grass vertex shader (%u bytes) did not assemble with its motion: %s",
-                     static_cast<unsigned>(bytes),
-                     errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message");
-        if (errors)
-            errors->Release();
-        if (assembled)
-            assembled->Release();
+    std::vector<DWORD> out;
+    if (!AssembledWithRetry(m_compiler, source, bytes, out))
         return {};
-    }
-    if (errors)
-        errors->Release();
-    std::vector<DWORD> out(assembled->GetBufferSize() / sizeof(DWORD));
-    std::memcpy(out.data(), assembled->GetBufferPointer(), out.size() * sizeof(DWORD));
-    assembled->Release();
     if (out.empty() || out[0] != code[0])
     {
         VF_LOG_ERROR("grass wind: the reassembled grass vertex shader (%u bytes) changed its shader model",

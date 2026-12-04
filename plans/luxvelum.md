@@ -162,3 +162,6 @@ imports it statically), ae9b6ef (a test for a shader family we do not have), hal
   e261c21, dc49536 and 652f829 (probe and logging, removed upstream by 6a34781).
 - Transparent fog (`port-fog`): cb2db97 (lights within 3 yd of a model left out of its fog), after the per-model
   commit it depends on.
+- Taken: 15da4ea (with 75759b1 and 4c34c9f, README only), the grass shader assembly retried with plain decimals under Wine. Our `Assembled` lives in `GrassShaderRewriter::Build`; the harness injects the refusal with a fake compiler instead of a process-wide fault.
+- Taken: the net of 06f0dfb, acb0422, d474c29 and 0c3addb, `DxvkAmdVendor=1` by default (the owner approved). d474c29's attach-time form only; 06f0dfb's late hook is skipped. In-game effect unverified.
+- Taken: the net of 48aa9e4, ec0af3b and the TBCStart lamp part of e6fb0f7: on map 530 the camera's y below -2550 is a `TBCStart` region with `TBCStartDensity`, `TBCStartSkyColor` and `TBCStartLocalLights` (defaults 1, 0, 8). e6fb0f7's 2.5 is not used because it tuned a lamp gain our code no longer applies (region values set reach only); its build-id window title and BUILD.txt are not taken.

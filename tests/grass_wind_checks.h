@@ -140,6 +140,80 @@ std::vector<DWORD> ForeignShaderOfLength(const ShaderCompiler& compiler, size_t 
     return assemble(source);
 }
 
+ShaderAssembleFn g_realAssemble = nullptr;
+ShaderDisassembleFn g_realDisassemble = nullptr;
+unsigned g_assembleCalls = 0;
+const char kExponentConstantLine[] = "    def c200, 1.00000000e-03, 0, 0, 0\n";
+
+bool HasExponentFloat(const std::string& source)
+{
+    return WithoutExponentFloats(source) != source;
+}
+
+HRESULT BlobOfText(const std::string& text, ID3DBlob** blob)
+{
+    using CreateBlobFn = HRESULT(WINAPI*)(SIZE_T, ID3DBlob**);
+    const CreateBlobFn createBlob =
+        reinterpret_cast<CreateBlobFn>(GetProcAddress(GetModuleHandleA("d3dcompiler_47.dll"), "D3DCreateBlob"));
+    const HRESULT result = createBlob(text.size() + 1, blob);
+    if (SUCCEEDED(result))
+        std::memcpy((*blob)->GetBufferPointer(), text.c_str(), text.size() + 1);
+    return result;
+}
+
+HRESULT WINAPI DisassemblerWritingExponents(LPCVOID code, SIZE_T size, UINT flags, LPCSTR comments, ID3DBlob** text)
+{
+    ID3DBlob* real = nullptr;
+    const HRESULT result = g_realDisassemble(code, size, flags, comments, &real);
+    if (FAILED(result) || !real)
+        return result;
+    std::string source(static_cast<const char*>(real->GetBufferPointer()), real->GetBufferSize());
+    real->Release();
+    source.insert(source.find('\n') + 1, kExponentConstantLine);
+    return BlobOfText(source, text);
+}
+
+HRESULT WINAPI AssemblerRefusingExponents(LPCVOID source, SIZE_T size, LPCSTR name, const D3D_SHADER_MACRO* macros,
+                                          ID3DInclude* include, UINT flags, ID3DBlob** code, ID3DBlob** errors)
+{
+    ++g_assembleCalls;
+    if (HasExponentFloat(std::string(static_cast<const char*>(source), size)))
+    {
+        BlobOfText("Line 2: syntax error, Unexpected input e", errors);
+        return E_FAIL;
+    }
+    return g_realAssemble(source, size, name, macros, include, flags, code, errors);
+}
+
+void CheckAssemblyRetry(const StockShaders& stock)
+{
+    const std::string exponents = "vs_3_0\n    def c13, 1.00000000e+00, 5.00000000e-01, -2.5e-05, 0\n"
+                                  "    dcl_texcoord1 v3\n    add r0, r0, c3\n    mov o1.xy, v3\n";
+    Check(WithoutExponentFloats(exponents) == "vs_3_0\n    def c13, 1.0, 0.5, -0.000025, 0\n    dcl_texcoord1 v3\n"
+                                              "    add r0, r0, c3\n    mov o1.xy, v3\n",
+          "a disassembly whose floats carry exponents is rewritten with plain decimals, registers and plain floats "
+          "left alone");
+    ShaderCompiler wine = LoadSystemShaderCompiler();
+    g_realAssemble = wine.assemble;
+    g_realDisassemble = wine.disassemble;
+    wine.assemble = AssemblerRefusingExponents;
+    wine.disassemble = DisassemblerWritingExponents;
+    g_assembleCalls = 0;
+    GrassShaderRewriter rewriter;
+    rewriter.UseCompiler(wine);
+    rewriter.Enable(true);
+    const DWORD* original = stock.variants[0].data();
+    const size_t logStart = ReadText(g_harnessLog).size();
+    const DWORD* result = rewriter.Rewrite(original);
+    const std::string logged = ReadText(g_harnessLog).substr(logStart);
+    Check(result != original && rewriter.Injected() == 1 && rewriter.Failed() == 0 && g_assembleCalls == 2,
+          "an assembler that refuses exponent floats, as Wine's does, is retried once with plain decimals and the "
+          "grass shader is still rewritten");
+    Check(logged.find("the line reads: ") != std::string::npos &&
+              logged.find("assembled with its floats written without exponents") != std::string::npos,
+          "the refused assembly logs the source line the assembler names and the retry's success");
+}
+
 void CheckPassThrough(const StockShaders& stock)
 {
     const ShaderCompiler compiler = LoadSystemShaderCompiler();
@@ -653,6 +727,7 @@ void CheckGrassWind()
     CheckRewrite(vs30, "vs_3_0", true);
     CheckRewrite(vs20, "vs_2_0", false);
     CheckPassThrough(vs30);
+    CheckAssemblyRetry(vs30);
     CheckFrameRegisters();
     CheckWindGrid();
     CheckParting();

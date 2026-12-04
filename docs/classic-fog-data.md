@@ -163,6 +163,23 @@ and sun-keeping lights. They were not re-measured against the client tables here
 
 `OutlandDensity` and `NorthrendDensity` start at 0.15, as the fog read as too strong there in play, and
 `OutlandClassicFog=0` or `NorthrendClassicFog=0` brings back the derived layers with the client's glow.
+## Regions
+
+The region that picks the density, sky colour and lamp reach is read from the map and, on map 530, the camera's y:
+Outland from y -2550 yd up, `TBCStart` (Eversong Woods, the Ghostlands, Silvermoon, Quel'Danas, the Azuremyst and
+Bloodmyst isles, the Exodar, which share Outland's map) below it, and Outland when the position cannot be read. The
+`TBCStart` region takes Azeroth's density and sky colour (`TBCStartDensity` 1, `TBCStartSkyColor` 0) and its own
+`TBCStartLocalLights` (8, Outland's value: the region values here set the lamps' reach only, so the value LuxVelum chose by
+eye, 2.5, for a lamp gain we no longer apply is not carried over). The converted client lights of the starting zones
+are always used, whatever `OutlandClassicFog` says (LuxVelum's code does the same; its commit message says otherwise).
+The map lines of `CoAGraphics.log` name the region.
+
+Coordinate evidence: the position is the client's camera at `0xCD8F5C`, `CWorldScene::s_activeWorldView` in wowdecomp,
+the same three floats `FrameInputs.camPos` holds and that `FogData::Resolve` compares with each light's position, so
+the y of the split is in the frame of `fogdata.bin`. Read from our `fogdata.bin`, the 179 lights of map 530 lie at
+y 166 and up for Outland (excluding the map-wide light at the origin, 1000374) and at y -5610 and below for the starting
+zones (Falconwing Square -6866, the Exodar's isles about -9900 to -12700); -2550 sits in the empty band between them.
+
 `AzerothSkyColor`, `OutlandSkyColor` and `NorthrendSkyColor` (0 by default) mix the scene layers' emissive and shadow
 colours at run time toward the hue of the client's current stock fog colour, which blends the scene into its sky and
 follows the weather, at each colour's own luminance: the stock colour itself is far darker than the Classic emissive

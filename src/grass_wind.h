@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -98,6 +99,7 @@ struct ShaderCompiler
 
 ShaderCompiler LoadSystemShaderCompiler();
 size_t ShaderTokenCount(const DWORD* code);
+std::string WithoutExponentFloats(const std::string& source);
 
 class GrassShaderRewriter
 {

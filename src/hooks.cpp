@@ -270,7 +270,7 @@ struct WorldClient
     void (*writeStockFog)(const engine::StockFog& fog);
     void (*endWorld)();
     bool (*glowScreenEffectRuns)();
-    int (*mapId)();
+    MapPlace (*place)();
     void (*shadowUnits)(const FrameInputs& in, WaterContactFrame& out);
 };
 
@@ -285,6 +285,13 @@ void GameSpellShadowUnits(const FrameInputs& in, WaterContactFrame& out)
     engine::CaptureShadowUnits(in.cameraFocus, out);
 }
 
+MapPlace GameCameraPlace()
+{
+    float position[3];
+    engine::ReadCameraPosition(position);
+    return PlaceOf(engine::ReadCurrentMap(), position);
+}
+
 const WorldClient kGameWorldClient = {&GameFogDevice,
                                       &CaptureGameOpaqueState,
                                       &engine::HasOpaqueState,
@@ -294,7 +301,7 @@ const WorldClient kGameWorldClient = {&GameFogDevice,
                                       &engine::WriteStockFog,
                                       &engine::ClearOpaqueState,
                                       &engine::GlowScreenEffectRuns,
-                                      &engine::ReadCurrentMap,
+                                      &GameCameraPlace,
                                       &GameSpellShadowUnits};
 
 FrameInputs g_testWorldFrame = {};
@@ -351,9 +358,9 @@ bool TestGlowScreenEffectRuns()
     return g_testGlowScreenEffectRuns;
 }
 
-int TestMapId()
+MapPlace TestCameraPlace()
 {
-    return g_testWorldFrame.mapId;
+    return CameraPlace(g_testWorldFrame);
 }
 
 WaterContactFrame g_testSpellShadowUnits = {};
@@ -374,7 +381,7 @@ const WorldClient kTestOpaqueCaptureClient = {&LatestFogDevice,
                                               &TestWriteStockFog,
                                               &engine::ClearOpaqueState,
                                               &TestGlowScreenEffectRuns,
-                                              &TestMapId,
+                                              &TestCameraPlace,
                                               &TestSpellShadowUnits};
 const WorldClient kTestFogClient = {&LatestFogDevice,
                                     &CaptureTestOpaqueState,
@@ -385,7 +392,7 @@ const WorldClient kTestFogClient = {&LatestFogDevice,
                                     &TestWriteStockFog,
                                     &TestEndWorld,
                                     &TestGlowScreenEffectRuns,
-                                    &TestMapId,
+                                    &TestCameraPlace,
                                     &TestSpellShadowUnits};
 const WorldClient* g_worldClient = &kGameWorldClient;
 
@@ -904,7 +911,7 @@ void GatherSpellShadowUnits(const Config& cfg, FrameInputs& in)
 WorldFogInputs ReadWorldFogInputs(const Config& cfg)
 {
     WorldFogInputs world = {};
-    const PointLightUpload upload = LocalLightUpload(cfg, g_worldClient->mapId());
+    const PointLightUpload upload = LocalLightUpload(cfg, g_worldClient->place());
     world.valid = g_worldClient->frameInputs(world.in, cfg.localLights, upload);
     if (g_stockFogPushed)
         UseClientFogRangeInsteadOfPushed(world.in);

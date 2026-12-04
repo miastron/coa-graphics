@@ -4,6 +4,7 @@
 #include "client_light_stay.h"
 #include "client_ripple_sprites.h"
 #include "config.h"
+#include "dxvk_vendor.h"
 #include "engine.h"
 #include "engine_shadows.h"
 #include "fog_data.h"
@@ -1304,10 +1305,10 @@ void CheckRegionalFogSettings()
     cfg.azerothDensity = 1.5f;
     cfg.outlandDensity = 0.5f;
     cfg.northrendDensity = 0.25f;
-    const Config azeroth = ConfigForMap(cfg, kEasternKingdoms);
-    const Config dungeon = ConfigForMap(cfg, kMapWithoutClassicData);
-    const Config outland = ConfigForMap(cfg, kOutland);
-    const Config northrend = ConfigForMap(cfg, kNorthrend);
+    const Config azeroth = ConfigForPlace(cfg, kEasternKingdoms);
+    const Config dungeon = ConfigForPlace(cfg, kMapWithoutClassicData);
+    const Config outland = ConfigForPlace(cfg, kOutland);
+    const Config northrend = ConfigForPlace(cfg, kNorthrend);
     std::printf("     density 0.8 by region: Azeroth %.2f, other map %.2f, Outland %.2f, Northrend %.2f\n",
                 azeroth.density, dungeon.density, outland.density, northrend.density);
     Check(std::fabs(azeroth.density - 1.2f) < 1e-5f && std::fabs(dungeon.density - 1.2f) < 1e-5f &&
@@ -1318,16 +1319,93 @@ void CheckRegionalFogSettings()
           "Outland and Northrend borrow the Classic fog by default");
 
     cfg.outlandClassicFog = 0;
-    Check(ConfigForMap(cfg, kOutland).dataMode == 0 && !UsesFogData(cfg, kOutland) &&
-              ConfigForMap(cfg, kNorthrend).dataMode == 1 && ConfigForMap(cfg, kEasternKingdoms).dataMode == 1,
+    Check(ConfigForPlace(cfg, kOutland).dataMode == 0 && !UsesFogData(cfg, kOutland) &&
+              ConfigForPlace(cfg, kNorthrend).dataMode == 1 && ConfigForPlace(cfg, kEasternKingdoms).dataMode == 1,
           "OutlandClassicFog=0 gives Outland the derived layers and leaves Northrend and Azeroth alone");
     cfg.outlandClassicFog = 1;
     cfg.northrendClassicFog = 0;
-    Check(ConfigForMap(cfg, kNorthrend).dataMode == 0 && !UsesFogData(cfg, kNorthrend) &&
-              ConfigForMap(cfg, kOutland).dataMode == 1 && UsesFogData(cfg, kEasternKingdoms),
+    Check(ConfigForPlace(cfg, kNorthrend).dataMode == 0 && !UsesFogData(cfg, kNorthrend) &&
+              ConfigForPlace(cfg, kOutland).dataMode == 1 && UsesFogData(cfg, kEasternKingdoms),
           "NorthrendClassicFog=0 gives Northrend the derived layers and leaves Outland and Azeroth alone");
     cfg.dataMode = 0;
-    Check(ConfigForMap(cfg, kOutland).dataMode == 0, "DataMode=0 keeps the derived layers in every region");
+    Check(ConfigForPlace(cfg, kOutland).dataMode == 0, "DataMode=0 keeps the derived layers in every region");
+}
+
+void CheckTbcStartRegionFollowsTheCamera(const FogData& data)
+{
+    constexpr float kJustInsideOutland = -2549.0f;
+    constexpr float kJustInsideTbcStart = -2551.0f;
+    Check(RegionOf({kOutland, kJustInsideOutland}) == MapRegion::Outland &&
+              RegionOf({kOutland, kJustInsideTbcStart}) == MapRegion::TBCStart &&
+              RegionOf({kOutland, 4469.0f}) == MapRegion::Outland &&
+              RegionOf({kOutland, -12664.0f}) == MapRegion::TBCStart &&
+              RegionOf({kOutland, kUnreadCameraY}) == MapRegion::Outland && RegionOf(kOutland) == MapRegion::Outland &&
+              RegionOf({kNorthrend, -7000.0f}) == MapRegion::Northrend &&
+              RegionOf({kEasternKingdoms, -7000.0f}) == MapRegion::Azeroth,
+          "on map 530 the camera's y splits Outland (from -2550 yd up) from the Burning Crusade starting zones, "
+          "an unreadable y keeps Outland, and the other maps ignore y");
+    const float falconwingSquare[3] = {9498.0f, -6866.0f, 16.0f};
+    FrameInputs inEversong = {};
+    inEversong.mapId = kOutland;
+    std::copy(std::begin(falconwingSquare), std::end(falconwingSquare), inEversong.camPos);
+    Check(PlaceOf(kOutland, falconwingSquare).y == falconwingSquare[1] && CameraPlace(inEversong).mapId == kOutland &&
+              RegionOf(CameraPlace(inEversong)) == MapRegion::TBCStart &&
+              std::strcmp(RegionName(RegionOf(CameraPlace(inEversong))), "TBCStart") == 0 &&
+              std::strcmp(RegionName(MapRegion::Outland), "Outland") == 0 &&
+              std::strcmp(RegionName(MapRegion::Northrend), "Northrend") == 0 &&
+              std::strcmp(RegionName(MapRegion::Azeroth), "Azeroth") == 0,
+          "the region is read from the camera's y, the second coordinate of the position the fog uses, and the map log "
+          "line names it");
+
+    const Config defaults;
+    Check(defaults.tbcStartDensity == defaults.azerothDensity &&
+              defaults.tbcStartSkyColor == defaults.azerothSkyColor &&
+              defaults.tbcStartLocalLights == defaults.outlandLocalLights,
+          "the starting zones default to Azeroth's density and sky colour and to Outland's lamp reach");
+    Config cfg = {};
+    cfg.density = 0.8f;
+    cfg.outlandDensity = 0.5f;
+    cfg.tbcStartDensity = 0.25f;
+    cfg.outlandLocalLights = 8.0f;
+    cfg.tbcStartLocalLights = 3.0f;
+    const MapPlace eversong = {kOutland, -6866.0f};
+    const MapPlace hellfire = {kOutland, 4469.0f};
+    Check(std::fabs(ConfigForPlace(cfg, eversong).density - 0.2f) < 1e-5f &&
+              std::fabs(ConfigForPlace(cfg, hellfire).density - 0.4f) < 1e-5f &&
+              LocalLightUpload(cfg, eversong).reach == 3.0f && LocalLightUpload(cfg, hellfire).reach == 8.0f,
+          "TBCStartDensity and TBCStartLocalLights apply below y -2550 on map 530 and the Outland values above it");
+    cfg.outlandClassicFog = 0;
+    Check(ConfigForPlace(cfg, hellfire).dataMode == 0 && ConfigForPlace(cfg, eversong).dataMode == 1 &&
+              !UsesFogData(cfg, hellfire) && UsesFogData(cfg, eversong),
+          "OutlandClassicFog=0 gives Outland the derived layers and leaves the starting zones their converted lights");
+
+    const Vec3 falconwing = {falconwingSquare[0], falconwingSquare[1], falconwingSquare[2]};
+    const Vec3 toMoon = {0.2f, 0.3f, 0.93f};
+    const float night = 0.05f;
+    FrameInputs frame = ContinentFrame(kOutland, falconwing, night, toMoon, true);
+    frame.fogColor = 0xFF7A3A2Au;
+    AuthoredFog fog = {};
+    const bool resolved = data.Resolve(kOutland, frame.camPos, night, kClearWeather, fog);
+    Config none = {};
+    Config tbcSky = none;
+    tbcSky.tbcStartSkyColor = 1.0f;
+    Config outlandSky = none;
+    outlandSky.outlandSkyColor = 1.0f;
+    const FogParams plain = BuildFogParams(frame, ConfigForPlace(none, CameraPlace(frame)), &fog);
+    const FogParams tbcTinted = BuildFogParams(frame, ConfigForPlace(tbcSky, CameraPlace(frame)), &fog);
+    const FogParams outlandTinted = BuildFogParams(frame, ConfigForPlace(outlandSky, CameraPlace(frame)), &fog);
+    bool tbcSkyApplies = false;
+    bool outlandSkyIgnored = true;
+    for (int i = 0; i < fog.layerCount; ++i)
+        for (int c = 0; c < 3; ++c)
+        {
+            tbcSkyApplies =
+                tbcSkyApplies || std::fabs(tbcTinted.layers[i].emissive[c] - plain.layers[i].emissive[c]) > 1e-3f;
+            outlandSkyIgnored =
+                outlandSkyIgnored && outlandTinted.layers[i].emissive[c] == plain.layers[i].emissive[c];
+        }
+    Check(resolved && fog.layerCount > 0 && tbcSkyApplies && outlandSkyIgnored,
+          "at Falconwing Square TBCStartSkyColor tints the converted fog and OutlandSkyColor does not");
 }
 
 void CheckOutlandDensityThinsTheConvertedFog(const FogData& data)
@@ -1342,8 +1420,8 @@ void CheckOutlandDensityThinsTheConvertedFog(const FogData& data)
     full.outlandDensity = 1.0f;
     Config halved = full;
     halved.outlandDensity = 0.5f;
-    const FogParams fullParams = BuildFogParams(frame, ConfigForMap(full, kOutland), &fog);
-    const FogParams halvedParams = BuildFogParams(frame, ConfigForMap(halved, kOutland), &fog);
+    const FogParams fullParams = BuildFogParams(frame, ConfigForPlace(full, kOutland), &fog);
+    const FogParams halvedParams = BuildFogParams(frame, ConfigForPlace(halved, kOutland), &fog);
     const float fullDensity = SceneLayersDensity(fullParams);
     const float halvedDensity = SceneLayersDensity(halvedParams);
     std::printf("     Hellfire Peninsula at dusk: scene layer density %.6f at OutlandDensity 1, %.6f at 0.5\n",
@@ -1462,7 +1540,7 @@ void CheckSunlessSkiesScatterNoSunOrMoon(const FogData& data)
     const Vec3 shattrathCity = {-1829.0f, 5248.0f, -46.0f};
     const Vec3 toLight = {0.607f, 0.607f, 0.513f};
     const float evening = 0.7279f;
-    const Config cfg = ConfigForMap(Config{}, kOutland);
+    const Config cfg = ConfigForPlace(Config{}, kOutland);
     const FrameInputs sunOverNetherstorm = ContinentFrame(kOutland, netherstorm, evening, toLight, false);
     const FrameInputs moonOverNetherstorm = ContinentFrame(kOutland, netherstorm, evening, toLight, true);
     const FrameInputs sunOverShattrath = ContinentFrame(kOutland, shattrathCity, evening, toLight, false);
@@ -1611,7 +1689,7 @@ void CheckGrizzlyHillsSholazarAndBoreanTundraKeepTheSun(const FogData& data)
 
     const Vec3 toLight = {0.607f, 0.607f, 0.513f};
     const Vec3 eye = {grizzlemaw[0], grizzlemaw[1], grizzlemaw[2]};
-    const Config cfg = ConfigForMap(Config{}, kNorthrend);
+    const Config cfg = ConfigForPlace(Config{}, kNorthrend);
     const FogParams sun = BuildFogParams(ContinentFrame(kNorthrend, eye, kDayFraction1800, toLight, false), cfg,
                                          &grizzly);
     const FogParams moon = BuildFogParams(ContinentFrame(kNorthrend, eye, kDayFraction1800, toLight, true), cfg,
@@ -1641,7 +1719,7 @@ void CheckHellfireKeepsOnlyAThinGroundFogUnderAClearSky(const FogData& data)
     const float clearAtOneDegree = 1.0e-6f;
     const float groundThinEnoughForDistanceFog = 0.01f;
     const uint32_t hellfireLight = kFirstClientLight + 520;
-    const Config cfg = ConfigForMap(Config{}, kOutland);
+    const Config cfg = ConfigForPlace(Config{}, kOutland);
     const FrameInputs frame = ContinentFrame(kOutland, hellfirePeninsula, evening, toLight, false);
     AuthoredFog hellfire = {};
     AuthoredFog other = {};
@@ -1738,7 +1816,7 @@ void CheckLocalLightsGlowByRegion()
             cfg.azerothDensity = density;
             cfg.outlandDensity = density;
             cfg.northrendDensity = density;
-            const FogParams fog = BuildFogParams(frame, ConfigForMap(cfg, map), nullptr);
+            const FogParams fog = BuildFogParams(frame, ConfigForPlace(cfg, map), nullptr);
             const float illuminant = SkyIlluminant(frame.ambientColor, frame.directColor);
             const float lampGain = LocalLightGlowGain(fog, lamp, kLampYards);
             const float spellGain = LocalLightGlowGain(fog, spell, kLampYards);
@@ -1751,7 +1829,7 @@ void CheckLocalLightsGlowByRegion()
             boosted.azerothLocalLights = 4.0f;
             boosted.outlandLocalLights = 4.0f;
             boosted.northrendLocalLights = 4.0f;
-            const FogParams boostedFog = BuildFogParams(frame, ConfigForMap(boosted, map), nullptr);
+            const FogParams boostedFog = BuildFogParams(frame, ConfigForPlace(boosted, map), nullptr);
             regionLampValueLeavesTheGain = regionLampValueLeavesTheGain &&
                                            Near(LocalLightGlowGain(boostedFog, lamp, kLampYards), lampGain);
         }
@@ -1968,9 +2046,9 @@ void CheckOutlandSkyColourTintsTheConvertedFog(const FogData& data)
     sky.outlandSkyColor = 1.0f;
     Config half = asConverted;
     half.outlandSkyColor = 0.5f;
-    const FogParams converted = BuildFogParams(frame, ConfigForMap(asConverted, kOutland), &fog);
-    const FogParams own = BuildFogParams(frame, ConfigForMap(sky, kOutland), &fog);
-    const FogParams mixed = BuildFogParams(frame, ConfigForMap(half, kOutland), &fog);
+    const FogParams converted = BuildFogParams(frame, ConfigForPlace(asConverted, kOutland), &fog);
+    const FogParams own = BuildFogParams(frame, ConfigForPlace(sky, kOutland), &fog);
+    const FogParams mixed = BuildFogParams(frame, ConfigForPlace(half, kOutland), &fog);
     float clientFog[3];
     UnpackColor(frame.fogColor, clientFog);
     for (float& c : clientFog)
@@ -2004,8 +2082,8 @@ void CheckOutlandSkyColourTintsTheConvertedFog(const FogData& data)
     stormwind.fogColor = frame.fogColor;
     AuthoredFog classic = {};
     data.Resolve(kEasternKingdoms, stormwind.camPos, evening, kClearWeather, classic);
-    const FogParams plain = BuildFogParams(stormwind, ConfigForMap(asConverted, kEasternKingdoms), &classic);
-    const FogParams tinted = BuildFogParams(stormwind, ConfigForMap(sky, kEasternKingdoms), &classic);
+    const FogParams plain = BuildFogParams(stormwind, ConfigForPlace(asConverted, kEasternKingdoms), &classic);
+    const FogParams tinted = BuildFogParams(stormwind, ConfigForPlace(sky, kEasternKingdoms), &classic);
     Check(std::memcmp(plain.layers, tinted.layers, sizeof(plain.layers)) == 0,
           "the sky colour settings leave the Classic fog of the old continents as authored");
 }
@@ -3004,6 +3082,7 @@ void CheckSettingsWindowKeepsItsSize(Harness& h, const PanelRect& expected, cons
 #include "transparent_fog_checks.h"
 #include "early_composite_look_checks.h"
 #include "multisampling_checks.h"
+#include "dxvk_vendor_checks.h"
 #include "device_creation_checks.h"
 
 constexpr unsigned long kSecondClientProcessId = 4242;
@@ -3335,6 +3414,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(CheckRegionalFogSettings());
     RUN_GROUP(CheckOutlandDensityThinsTheConvertedFog(classic));
     RUN_GROUP(CheckOutlandSkyColourTintsTheConvertedFog(classic));
+    RUN_GROUP(CheckTbcStartRegionFollowsTheCamera(classic));
     RUN_GROUP(CheckLayerSlidersScaleTheClassicLayers(classic));
     RUN_GROUP(CheckConvertedGroundFogFollowsTheHeightOfItsLight(classic));
     RUN_GROUP(CheckConvertedLightsCarryNoClassicNoise(classic));
@@ -4041,6 +4121,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     ULONG d3dRefs = h.d3d->Release();
     Check(devRefs == 0 && d3dRefs == 0, "wrapper reference counts reach zero");
     RUN_GROUP(multisampling_checks::CheckNvapiLoadsWithoutKb2533623());
+    RUN_GROUP(dxvk_vendor_checks::CheckDxvkVendor());
     RUN_GROUP(CheckSecondClientWritesTheSecondSlot(outDir));
     RUN_GROUP(CheckHeldSlotIsSkippedUntouched(outDir));
     RUN_GROUP(CheckFreedSlotIsReused(outDir));

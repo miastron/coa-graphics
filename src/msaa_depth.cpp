@@ -528,11 +528,12 @@ DepthCopyProbe ProbeDriver(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type)
     if (FAILED(d3d->GetAdapterIdentifier(adapter, 0, &id)) || id.VendorId != kNvidiaVendorId)
         return {DepthCopyMethod::None,
                 "the driver has no RESZ depth resolve and the adapter is not NVIDIA; under DXVK, set "
-                "d3d9.customVendorId = 1002 in dxvk.conf to enable DXVK's RESZ"};
+                "d3d9.customVendorId = 1002 in dxvk.conf to enable DXVK's RESZ (an NVIDIA card gets it from "
+                "DxvkAmdVendor=1)"};
     if (!LoadedFromSystemFolder(FirstMethodOf(d3d)))
         return {DepthCopyMethod::None, "d3d9.dll is not the system copy (DXVK or another wrapper), so NVAPI cannot "
-                                       "copy its depth; under DXVK, set d3d9.customVendorId = 1002 in dxvk.conf to "
-                                       "enable DXVK's RESZ"};
+                                       "copy its depth; under DXVK, DxvkAmdVendor=1 or d3d9.customVendorId = 1002 "
+                                       "in dxvk.conf enables DXVK's RESZ"};
     const NvapiD3D9& nvapi = Nvapi();
     if (nvapi.unavailable[0])
         return {DepthCopyMethod::None, nvapi.unavailable};
