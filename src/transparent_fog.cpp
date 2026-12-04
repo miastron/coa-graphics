@@ -154,6 +154,7 @@ struct FitPointLights
 };
 
 const FitPointLights kNoPointLights{};
+constexpr float kHostedLightDistance = 3.0f;
 
 struct LightChord
 {
@@ -227,6 +228,27 @@ FitPointLights UploadedPointLights(const FogParams& fog, const FrameInputs& in, 
         points.gains[i] = LocalLightGlowGain(fog, points.lights[i], distance);
     }
     return points;
+}
+
+FitPointLights WithoutHostedLights(const FitPointLights& points, const float* world, LocalPointLight* kept)
+{
+    FitPointLights out = points;
+    out.lights = kept;
+    out.count = 0;
+    for (uint32_t i = 0; i < points.count; ++i)
+    {
+        float offset[3];
+        for (int axis = 0; axis < 3; ++axis)
+            offset[axis] = points.lights[i].position[axis] - world[axis];
+        if (Dot3(offset, offset) < kHostedLightDistance * kHostedLightDistance)
+            continue;
+        kept[out.count] = points.lights[i];
+        out.gains[out.count] = points.gains[i];
+        for (int axis = 0; axis < 3; ++axis)
+            out.relative[out.count][axis] = points.relative[i][axis];
+        ++out.count;
+    }
+    return out;
 }
 
 RayPointLights PointLightsAlong(const FitPointLights& points, const float* direction)
@@ -491,12 +513,17 @@ float ExtendedWindowDepth(const TransmittanceProfile& profile, float nearTransmi
     return kStockFogFitDepth + reach * (extended - kStockFogFitDepth);
 }
 
+float RollOffAbove(float colour, float knee)
+{
+    const float span = std::max(1.0f - knee, kMinHighlightSpan);
+    if (colour <= knee)
+        return colour;
+    return knee + span * (1.0f - std::exp(-(colour - knee) / span));
+}
+
 float RollOffHighlight(float colour)
 {
-    const float span = std::max(1.0f - kHighlightKnee, kMinHighlightSpan);
-    if (colour <= kHighlightKnee)
-        return colour;
-    return kHighlightKnee + span * (1.0f - std::exp(-(colour - kHighlightKnee) / span));
+    return RollOffAbove(colour, kHighlightKnee);
 }
 
 float BeforeClientGlow(float onScreen, float glow)
@@ -507,6 +534,21 @@ float BeforeClientGlow(float onScreen, float glow)
 uint32_t PackedChannel(float value, int shift)
 {
     return static_cast<uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * kChannelLevels)) << shift;
+}
+
+uint32_t PackedFogColour(const double* scattered, double opacity, bool linear, const StockFogFitLight& light)
+{
+    float colour[3] = {};
+    for (int c = 0; c < 3; ++c)
+    {
+        const float unpremultiplied =
+            opacity > 0.0 ? static_cast<float>(light.exposure * scattered[c] / opacity) : 0.0f;
+        colour[c] = RollOffHighlight(std::max(unpremultiplied, 0.0f));
+        if (linear)
+            colour[c] = BeforeClientGlow(std::pow(colour[c], 1.0f / kDisplayGamma), light.glowToCompensate);
+    }
+    return kLightingFogColourAlpha | PackedChannel(colour[0], 16) | PackedChannel(colour[1], 8) |
+           PackedChannel(colour[2], 0);
 }
 
 uint32_t FittedFogColour(const FitRay* rays, const RaySamples* samples, int rayCount, bool linear,
@@ -525,17 +567,46 @@ uint32_t FittedFogColour(const FitRay* rays, const RaySamples* samples, int rayC
                 scattered[c] += rays[r].weight * sample.inScatter[c];
             opacity += rays[r].weight * sampleOpacity;
         }
-    float colour[3] = {};
+    return PackedFogColour(scattered, opacity, linear, light);
+}
+
+float Distance3(const float* a, const float* b)
+{
+    const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return std::sqrt(Dot3(d, d));
+}
+
+struct GammaBlend
+{
+    float opacity;
+    uint32_t colour;
+};
+
+float LinearBlendOnScreen(float scene, float transmittance, float exposedScatter)
+{
+    const float linear = scene * transmittance + exposedScatter;
+    return std::pow(RollOffAbove(linear, std::max(kHighlightKnee, scene)), 1.0f / kDisplayGamma);
+}
+
+GammaBlend GammaBlendOfLinearFog(const DepthSample& atObject, const StockFogFitLight& light)
+{
+    float overBlack[3];
+    float overWhite[3];
+    float opacity = 0.0f;
     for (int c = 0; c < 3; ++c)
     {
-        const float unpremultiplied =
-            opacity > 0.0 ? static_cast<float>(light.exposure * scattered[c] / opacity) : 0.0f;
-        colour[c] = RollOffHighlight(std::max(unpremultiplied, 0.0f));
-        if (linear)
-            colour[c] = BeforeClientGlow(std::pow(colour[c], 1.0f / kDisplayGamma), light.glowToCompensate);
+        const float exposed = std::max(light.exposure * atObject.inScatter[c], 0.0f);
+        overBlack[c] = LinearBlendOnScreen(0.0f, atObject.transmittance, exposed);
+        overWhite[c] = LinearBlendOnScreen(1.0f, atObject.transmittance, exposed);
+        opacity += (1.0f - overWhite[c] + overBlack[c]) / 3.0f;
     }
-    return kLightingFogColourAlpha | PackedChannel(colour[0], 16) | PackedChannel(colour[1], 8) |
-           PackedChannel(colour[2], 0);
+    opacity = std::clamp(opacity, 0.0f, 1.0f);
+    float colour[3];
+    for (int c = 0; c < 3; ++c)
+        colour[c] = BeforeClientGlow(std::min(overBlack[c] / std::max(opacity, kMinFogOpacity), 1.0f),
+                                     light.glowToCompensate);
+    return {opacity, kLightingFogColourAlpha | PackedChannel(colour[0], 16) | PackedChannel(colour[1], 8) |
+                         PackedChannel(colour[2], 0)};
 }
 }
 
@@ -568,7 +639,76 @@ StockFogFit FitStockFog(const FogParams& drawn, const FrameInputs& in, const Sto
     fit.start = static_cast<float>((1.0 - intercept) / slope);
     fit.end = static_cast<float>(-intercept / slope);
     fit.colour = FittedFogColour(rays, samples, rayCount, fog.linear, light);
+    fit.scene = {true, fog, in, light};
     return fit;
+}
+
+bool PlacementMatchesCamera(const float* world, float cameraDistanceSquared, const float* camPos)
+{
+    const float distance = Distance3(world, camPos);
+    const float squared = distance * distance;
+    return std::isfinite(squared) && std::isfinite(cameraDistanceSquared) &&
+           std::fabs(squared - cameraDistanceSquared) <=
+               std::max(kObjectPlacementMinTolerance, kObjectPlacementTolerance * squared);
+}
+
+bool FitObjectFog(const StockFogFit& fit, const float* world, ObjectFog& out)
+{
+    out = {};
+    const ObjectFogScene& scene = fit.scene;
+    if (!fit.fogs || !scene.valid)
+        return false;
+    float relative[3];
+    for (int axis = 0; axis < 3; ++axis)
+        relative[axis] = world[axis] - scene.in.camPos[axis];
+    float view[3];
+    TransformDirection(relative, scene.in.cameraRelativeView, view);
+    const float distance = std::sqrt(Dot3(relative, relative));
+    if (!(view[2] >= kObjectFogMinViewDepth) || !std::isfinite(distance))
+        return false;
+    FitRay ray = {};
+    for (int axis = 0; axis < 3; ++axis)
+        ray.world[axis] = relative[axis] / distance;
+    ray.distancePerViewDepth = distance / view[2];
+    ray.weight = 1.0f;
+    LocalPointLight kept[kMaxUploadedLights];
+    const FitPointLights points =
+        WithoutHostedLights(UploadedPointLights(scene.fog, scene.in, scene.light), world, kept);
+    DepthSample samples[kFitDepthSteps + 1];
+    IntegrateRay(scene.fog, points, ray, scene.in, view[2] / kFitDepthSteps, kFitDepthSteps, samples);
+    const DepthSample& atObject = samples[kFitDepthSteps];
+    out.viewDepth = view[2];
+    out.transmittance = atObject.transmittance;
+    const float opacity = 1.0f - atObject.transmittance;
+    if (opacity <= kMinFogOpacity)
+        return true;
+    const double scattered[3] = {atObject.inScatter[0], atObject.inScatter[1], atObject.inScatter[2]};
+    for (int c = 0; c < 3; ++c)
+        out.scatterPerOpacity[c] = atObject.inScatter[c] / opacity;
+    const GammaBlend blend = scene.fog.linear
+                                 ? GammaBlendOfLinearFog(atObject, scene.light)
+                                 : GammaBlend{opacity, PackedFogColour(scattered, opacity, false, scene.light)};
+    out.fogs = blend.opacity > kMinFogOpacity;
+    out.start = 0.0f;
+    out.end = view[2] / std::max(blend.opacity, kMinFogOpacity);
+    out.colour = blend.colour;
+    out.displayOpacity = blend.opacity;
+    return true;
+}
+
+void ApplyObjectFog(const ObjectFog& fog, M2BatchFogArgs& args)
+{
+    args.exponent = kLinearStockFogExponent;
+    if (!fog.fogs)
+    {
+        args.start = kUnfoggedObjectStart;
+        args.end = kUnfoggedObjectStart * 2.0f;
+        return;
+    }
+    args.start = fog.start;
+    args.end = fog.end;
+    if (args.colour && UsesLightingFogColour(*args.colour))
+        args.colour = &fog.colour;
 }
 
 bool UsesLightingFogColour(uint32_t colour)

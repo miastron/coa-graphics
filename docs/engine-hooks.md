@@ -51,6 +51,17 @@ Engine notes behind the code:
   hook, so the glare thunk at `0x4F9213` draws the fog when the glare pass returns, just before the world text call
   (`0x4F9218`) that its byte guard checks; the text hook stays as the fallback while the glare thunk is not installed.
   The later name/icon path at `0x4FB042` is left in place.
+- Name text runs inside M2 pass 1. `0x7E5818` lies in `PLAYERNAMEDESC::Render` (`0x7E5640 55 8B EC 81 EC EC 04 00`),
+  reached only by the tail jump `0x7E60D1 E9 6A F5 FF FF` of `RenderIfVisible` (`0x7E6090`), which
+  `PlayerNameUpdateDrawCallback` stores as the model's draw callback (`0x7E6469 C7 83 BC 01 00 00 90 60 7E 00`, model
+  `+0x1BC`). `0x821A20` queues a model with a callback as an element of type 5, in pass 1 above water when its name
+  shows; `CM2SceneRender::Draw` calls `DrawCallback` (`0x823ACE` → `0x8230D0`, `call [model+0x1BC]` at
+  `0x82310E 8B 80 BC 01 00 00 FF D0`). So names are drawn among the see-through batches of pass 1 (`0x4F918C`),
+  before the glare; `0x4F9218` calls `PlayerNameUpdateLate` (`0x7E5580`), which only frees stale name strings
+  (wowdecomp `PlayerName.cpp`, `CM2SceneRender.cpp`, `M2Scene.cpp`; bytes from the 12340 image). With the glare thunk
+  installed, text before the glare returns does not draw the fog: with `TransparentFog=0` and a unit targeted it was
+  drawn there, before the rest of pass 1, and banners in front of the unit lost their fog (LuxVelum, Darkshire,
+  2026-11-22). Names drawn before the glare are then fogged by the depth behind them, as before the text hook.
 - Registers across the two plain thunks. After the call at `0x4F9213` the next instructions are `call 0x7E5580` (which
   loads `eax` from `[0xAF4704]` itself) and, at `0x4F9235`, `mov ecx, [0xC5DF88]`; `esi`, `edi` and `ebp` are the only
   registers the caller keeps and a cdecl function preserves them. The glare entry `0x7F0870` already clobbers `ecx`.
@@ -82,7 +93,8 @@ Engine notes behind the code:
 - World render order. In `0x4F8EA0` the map render draws the sky, the WDL, terrain and the WMOs with their alpha
   batches, then M2 pass 0 (`0x4F911D`). Above water come M2 pass 2 (`0x4F9167 6A 02`), the liquid (`0x4F9170`),
   weather, the barrier effect and M2 pass 1 (`0x4F918C 6A 01`), under water pass 1, weather, the liquid (`0x4F91B0`)
-  and pass 2; then lightning, missile arcs, the glare (`0x4F9213`), world text (`0x4F9218`) and FFX end (`0x4F9281`).
+  and pass 2; then lightning, missile arcs, the glare (`0x4F9213`), the name cleanup (`0x4F9218`) and FFX end
+  (`0x4F9281`); name text is drawn inside pass 1 (see Name text).
   `0x821A20` puts see-through batches (blend mode above 1 or alpha below 0.99999, `0x821F47`) in pass 1 on the
   camera's side of the model's liquid plane and in pass 2 beyond it. The liquid pass sets the Gx fog, draws the water
   (`0x790AA2`) and tail-jumps to the ripples `0x79D5E0`.
@@ -94,6 +106,19 @@ Engine notes behind the code:
   exponent (`[eax+0xB4]` of the lighting `[esi+0x70]`), the colour's address (`lea ecx, [ebp−4]`), the end (`+0xAC`) and
   the start (`+0xA8`), calls the setter at `0x81FD15` (`E8 F6 34 05 00` → `0x873210`), then `0x873390(1)`, and pops the
   arguments (`0x81FD1A 6A 01 E8 6F 36 05 00 83 C4 14`).
+- M2 model placement. `esi` at the setter call is the batch of `0x81FB10`, the M2 scene's render state (wowdecomp
+  `CM2SceneRender`): `CM2SceneRender::Draw` (`0x823130`) keeps the current element at `+0x50`, its type at `+0x58` and
+  its model at `+0x60` (`0x823A1A 8B 40 04 89 46 60`, element `+4`). `CM2Model::AnimateMTSimple` (`0x82E140`)
+  multiplies the model's world matrix at `+0xB4` (`0x82E349 8D 96 B4 00 00 00`) by the view into `+0xF4`
+  (`0x82E354 8D BE F4 00 00 00`) and stores the squared length of that product's translation (`+0x124`..`+0x12C`,
+  `0x82E37F D9 86 2C 01 00 00 D9 86 28 01 00 00 D9 86 24 01 00 00`) as `m_scaleSq` `+0x88`
+  (`0x82E3A2 D9 9E 88 00 00 00`), or copies the parent's `+0x88` for an attached model (`0x82E36F 74 0E F6 40 04 01 75
+  08 D9 80 88 00 00 00`). The DLL reads the translation row of `+0xB4` (`+0xE4`) as the model's position and uses it
+  only where its squared distance to the camera matches `+0x88` within 2% (at least 1 yd²), so attached models and any
+  other mismatch keep the screen's line. These runs and `0x81FB18 8B F1` are checked at install; on a mismatch the log
+  says the models are fogged by one line. Bytes from the 12340 image; offsets match wowdecomp `M2Model.h` and
+  `CM2SceneRender.h` (LuxVelum names the function at `0x82E0C0`, which wowdecomp and the bytes show is
+  `HasDeferredSequence`).
 - M2 unfogged batch. The batch is `esi` throughout `0x81FB10` (`0x81FB18 8B F1`; wowdecomp
   `CM2SceneRender::SetupLighting`); seven calls reach it. It reads the material (`0x81FB58 8B 8E 98 00 00 00`), takes
   mode 0 when its flags have 0x2 (`0x81FB61 F6 01 02`) or the lighting's fog scale is not above 0, and otherwise the

@@ -518,11 +518,188 @@ void CheckBatchFogKeepsBlendModeColours()
     Check(SameArgs(before, untouched), "a fit without fog leaves the client's pushed fog arguments bit-identical");
 }
 
+constexpr float kObjectAhead = 50.0f;
+constexpr float kObjectTransmittanceLimit = 0.01f;
+constexpr Vec3 kObjectBesideTheNearLamp = {8.5f, 2.5f, 1.0f};
+constexpr float kObjectOpacityTolerance = 1.0e-4f;
+constexpr int kHostedLampColourTolerance = 1;
+constexpr Vec3 kObjectAwayFromTheLamps = {60.0f, 30.0f, 0.0f};
+constexpr float kObjectFactorTolerance = 0.001f;
+constexpr float kObjectBlendTolerance = 0.01f;
+constexpr float kObjectGreyBlendTolerance = 0.11f;
+constexpr float kDarkModelMargin = 0.05f;
+
+float ClientFactorAt(float start, float end, float viewDepth)
+{
+    return std::fmin(std::fmax((end - viewDepth) / (end - start), 0.0f), 1.0f);
+}
+
+int ColourSum(uint32_t colour)
+{
+    return static_cast<int>(((colour >> 16) & 0xFF) + ((colour >> 8) & 0xFF) + (colour & 0xFF));
+}
+
+bool FogAtObject(const StockFogFit& fit, Vec3 world, ObjectFog& fog)
+{
+    const float position[3] = {world.x, world.y, world.z};
+    return FitObjectFog(fit, position, fog);
+}
+
+void CheckObjectFogOnTheViewAxis()
+{
+    const View v;
+    const FogParams fog = HomogeneousFog(kRegressionDensity, kEmissiveFog);
+    const StockFogFit fit = FitStockFog(fog, v.in, {1.0f, 0.0f});
+    ObjectFog ahead;
+    const bool fitted = FogAtObject(fit, Add(v.eye, {kObjectAhead, 0.0f, 0.0f}), ahead);
+    const float reference = ReferenceTransmittance(fog, v.in.camPos[2], v.in.cameraRelativeView[10], kObjectAhead);
+    const float factor = ClientFactorAt(ahead.start, ahead.end, ahead.viewDepth);
+    ObjectFog behind;
+    const bool fittedBehind = FogAtObject(fit, Add(v.eye, {-kObjectAhead, 0.0f, 0.0f}), behind);
+    std::printf("     object %.0f yd ahead: view depth %.2f, transmittance %.4f (reference %.4f), client factor %.4f, "
+                "colour %06X (screen line %06X); behind the camera fitted %d\n",
+                kObjectAhead, ahead.viewDepth, ahead.transmittance, reference, factor, ahead.colour & 0xFFFFFFu,
+                fit.colour & 0xFFFFFFu, fittedBehind);
+    Check(fitted && ahead.fogs && std::fabs(ahead.viewDepth - kObjectAhead) < 0.01f &&
+              std::fabs(ahead.transmittance - reference) < kObjectTransmittanceLimit &&
+              std::fabs(factor - (1.0f - ahead.displayOpacity)) < kObjectFactorTolerance && !fittedBehind,
+          "a see-through model on the view axis takes the volumetric transmittance at its own depth, through the "
+          "client's linear fog at its own planar depth, and a model behind the camera is left to the screen's line");
+}
+
+float CompositeOnScreen(float scene, float transmittance, float exposedScatter)
+{
+    const float linearScene = std::pow(scene, kDisplayGamma);
+    const float linear = linearScene * transmittance + exposedScatter;
+    const float knee = std::fmax(kCompositeHighlightKnee, linearScene);
+    const float span = std::fmax(1.0f - knee, 1e-4f);
+    const float rolled = linear <= knee ? linear : knee + span * (1.0f - std::exp(-(linear - knee) / span));
+    return std::pow(rolled, 1.0f / kDisplayGamma);
+}
+
+void CheckObjectFogMatchesTheLinearComposite()
+{
+    const View v;
+    const FogParams fog = HomogeneousFog(kRegressionDensity, kEmissiveFog);
+    const StockFogFit fit = FitStockFog(fog, v.in, {1.0f, 0.0f});
+    ObjectFog ahead;
+    const bool fitted = FogAtObject(fit, Add(v.eye, {kObjectAhead, 0.0f, 0.0f}), ahead);
+    const int shifts[3] = {16, 8, 0};
+    const float objects[3] = {0.0f, 0.5f, 1.0f};
+    float largest = 0.0f;
+    float largestAtTheEnds = 0.0f;
+    float darkScreenLine = 0.0f;
+    float darkComposite = 0.0f;
+    for (float object : objects)
+        for (int c = 0; c < 3; ++c)
+        {
+            const float exposed = ahead.scatterPerOpacity[c] * (1.0f - ahead.transmittance);
+            const float composite = CompositeOnScreen(object, ahead.transmittance, exposed);
+            const float client = object * (1.0f - ahead.displayOpacity) +
+                                 ColourChannel(ahead.colour, shifts[c]) * ahead.displayOpacity;
+            largest = std::fmax(largest, std::fabs(client - composite));
+            if (object != 0.5f)
+                largestAtTheEnds = std::fmax(largestAtTheEnds, std::fabs(client - composite));
+            if (object == 0.0f && c == 1)
+            {
+                darkComposite = composite;
+                darkScreenLine = ColourChannel(fit.colour, shifts[c]) * (1.0f - ahead.transmittance);
+            }
+        }
+    std::printf("     object fog in gamma: opacity %.3f (volumetric %.3f), colour %06X; largest difference from the "
+                "linear composite over black and white %.3f, over grey %.3f; a black model's green: composite %.3f, "
+                "line colour at the volumetric opacity %.3f\n",
+                ahead.displayOpacity, 1.0f - ahead.transmittance, ahead.colour & 0xFFFFFFu, largestAtTheEnds, largest,
+                darkComposite, darkScreenLine);
+    Check(fitted && largestAtTheEnds < kObjectBlendTolerance && largest < kObjectGreyBlendTolerance &&
+              darkScreenLine < darkComposite - kDarkModelMargin,
+          "the client's gamma-space lerp with the object's fog matches the composite's linear-light blend over black "
+          "and white within 0.01 and over grey within 0.11, where the volumetric opacity with the plain fog colour "
+          "leaves a black model darker than the fog drawn around it");
+}
+
+void CheckObjectFogNearALamp()
+{
+    const FrameInputs lit = LampsAroundTheCameraInputs();
+    const View v;
+    const FogParams fog = HomogeneousFog(kLampLitDensity, 0.0f);
+    const StockFogFit fit = FitStockFog(fog, lit, {1.0f, 0.0f, lit.localLights.pointLightCount, kFitLampPhase});
+    ObjectFog nearLamp;
+    ObjectFog away;
+    const bool fitted = FogAtObject(fit, Add(v.eye, kObjectBesideTheNearLamp), nearLamp) &&
+                        FogAtObject(fit, Add(v.eye, kObjectAwayFromTheLamps), away);
+    std::printf("     fog colour beside the near lamp %06X, away from the lamps %06X, screen line %06X\n",
+                nearLamp.colour & 0xFFFFFFu, away.colour & 0xFFFFFFu, fit.colour & 0xFFFFFFu);
+    Check(fitted && nearLamp.fogs && away.fogs && ColourSum(nearLamp.colour) > ColourSum(fit.colour) &&
+              ColourSum(nearLamp.colour) > ColourSum(away.colour),
+          "a see-through model beside a lamp takes the brighter fog the lamp lights there, not the screen's mean");
+    ObjectFog atLamp;
+    const bool fittedAtLamp = FogAtObject(fit, Add(v.eye, kLampsAroundTheCamera[0].fromEye), atLamp);
+    FrameInputs unlit = lit;
+    LocalLightInputs& lights = unlit.localLights;
+    for (uint32_t i = 1; i < lights.pointLightCount; ++i)
+        lights.pointLights[i - 1] = lights.pointLights[i];
+    --lights.pointLightCount;
+    const StockFogFit withoutTheLamp = FitStockFog(fog, unlit, {1.0f, 0.0f, lights.pointLightCount, kFitLampPhase});
+    ObjectFog atLampWithoutIt;
+    const bool fittedWithout =
+        FogAtObject(withoutTheLamp, Add(v.eye, kLampsAroundTheCamera[0].fromEye), atLampWithoutIt);
+    int largestChannelDifference = 0;
+    for (int shift : {16, 8, 0})
+        largestChannelDifference =
+            std::max(largestChannelDifference, std::abs(static_cast<int>((atLamp.colour >> shift) & 0xFF) -
+                                                        static_cast<int>((atLampWithoutIt.colour >> shift) & 0xFF)));
+    std::printf("     model at the near lamp's own position: colour %06X, opacity %.3f; with that lamp gone %06X, "
+                "opacity %.3f\n",
+                atLamp.colour & 0xFFFFFFu, atLamp.displayOpacity, atLampWithoutIt.colour & 0xFFFFFFu,
+                atLampWithoutIt.displayOpacity);
+    Check(fittedAtLamp && fittedWithout && largestChannelDifference <= kHostedLampColourTolerance &&
+              std::fabs(atLamp.displayOpacity - atLampWithoutIt.displayOpacity) < kObjectOpacityTolerance,
+          "a see-through model at a lamp, like the smoke over a brazier that carries its own light, takes the fog "
+          "it would have without that lamp: its own glow does not turn the smoke pink");
+}
+
+void CheckObjectPlacement()
+{
+    const float camera[3] = {100.0f, 200.0f, 10.0f};
+    const float model[3] = {130.0f, 240.0f, 10.0f};
+    const bool exact = PlacementMatchesCamera(model, 2500.0f, camera);
+    const bool attached = PlacementMatchesCamera(model, 2800.0f, camera);
+    struct FakeModel
+    {
+        unsigned char bytes[0x130] = {};
+    } fakeModel;
+    struct FakeBatchState
+    {
+        unsigned char bytes[0x100] = {};
+    } fakeState;
+    const uintptr_t modelAddress = reinterpret_cast<uintptr_t>(&fakeModel);
+    std::memcpy(fakeState.bytes + 0x60, &modelAddress, sizeof(modelAddress));
+    std::memcpy(fakeModel.bytes + 0xE4, model, sizeof(model));
+    const float distanceSquared = 2500.0f;
+    std::memcpy(fakeModel.bytes + 0x88, &distanceSquared, sizeof(distanceSquared));
+    engine::M2ModelPlacement placement;
+    const bool read = vf_test_read_m2_model_placement(&fakeState, &placement) != 0;
+    std::printf("     placement read %d: model at (%.0f %.0f %.0f), camera distance squared %.0f; matches the camera "
+                "%d, a parent's distance %d\n",
+                read, placement.world[0], placement.world[1], placement.world[2], placement.cameraDistanceSquared,
+                exact, attached);
+    Check(read && placement.model == modelAddress && placement.world[0] == model[0] &&
+              placement.world[1] == model[1] && placement.cameraDistanceSquared == distanceSquared && exact &&
+              !attached && vf_test_read_m2_model_placement(nullptr, &placement) == 0,
+          "the batch state's model (+0x60) gives the model's world translation (+0xE4) and camera distance squared "
+          "(+0x88), and a translation that does not match that distance is not used");
+}
+
 void CheckStockFogFit(const FogData& classic)
 {
     CheckFitAgainstTheVolumetricFog(classic);
     CheckBatchFogKeepsBlendModeColours();
     CheckFitCarriesTheLocalLightGain();
+    CheckObjectFogOnTheViewAxis();
+    CheckObjectFogMatchesTheLinearComposite();
+    CheckObjectFogNearALamp();
+    CheckObjectPlacement();
 }
 
 void CheckTransparentFogSetting(const std::wstring& outDir, const std::wstring& shippedIni)
@@ -768,6 +945,7 @@ struct FrameOptions
     const DepthTexel* depthTexels = nullptr;
     void (*drawOverBackdrop)(Harness& h) = nullptr;
     WorldTextCapture* worldText = nullptr;
+    bool worldTextBeforeGlare = false;
 };
 
 struct HookedFrame
@@ -866,13 +1044,15 @@ HookedFrame RenderHookedFrame(Harness& h, const View& v, const Config& cfg, cons
     DrawBackdropFor(h, v, options);
     EndLiquid(h, v, options, frame);
     DrawEffect(h, v, options, shaders, frame);
+    if (options.worldText && options.worldTextBeforeGlare)
+        CallWorldTextThunk(*options.worldText);
     const int beforeOwnCall = g_glarePasses;
     if (options.keepStateAround)
         frame.stateKept = KeepsState(h, v, &CallGlarePassThunk) && frame.stateKept;
     else
         CallGlarePassThunk();
     frame.glarePassesAtOwnCall = g_glarePasses - beforeOwnCall;
-    if (options.worldText)
+    if (options.worldText && !options.worldTextBeforeGlare)
         CallWorldTextThunk(*options.worldText);
     if (options.unbindDepthAtWorldDone)
         CallWithDepthUnbound(h, &vf_test_hook_world_done);
@@ -1351,6 +1531,27 @@ void CheckFogDrawnBeforeWorldText(Harness& h)
           "again after the world, so names in front of the sky are not hidden by the sky's fog");
 }
 
+void CheckWorldTextBeforeTheGlare(Harness& h)
+{
+    const View v;
+    const Config cfg = HookConfig(false);
+    const HookedFrame plain = RenderSettledHookedFrame(h, v, cfg, FrameOptions());
+    WorldTextCapture text;
+    text.dev = h.dev;
+    FrameOptions options;
+    options.worldText = &text;
+    options.worldTextBeforeGlare = true;
+    const HookedFrame named = RenderSettledHookedFrame(h, v, cfg, options);
+    const int atText = LargestDifference(text.image, plain.image, v.world);
+    const int afterWorld = LargestDifference(named.image, plain.image, v.world);
+    std::printf("     world text before the glare drawn %d times; frame at the text vs the fogged frame %d/255, final "
+                "frame %d/255\n",
+                text.draws, atText, afterWorld);
+    Check(text.draws == kWarmUpFrames && atText > 0 && afterWorld == 0,
+          "with TransparentFog=0, name text the client draws in M2 pass 1, before the glare pass, does not draw the "
+          "fog early, so see-through models drawn after it in that pass, such as banners, are still fogged");
+}
+
 struct Fallback
 {
     const char* name;
@@ -1731,6 +1932,7 @@ void CheckTransparentFog(Harness& h)
     CheckHookedFogRestoresState(h);
     CheckFaultInAPassRestoresState(h);
     CheckFogDrawnBeforeWorldText(h);
+    CheckWorldTextBeforeTheGlare(h);
     CheckWholeFrameFallbacks(h);
     CheckEarlyCompositeFailureLogged(h);
     CheckThunksAndGlarePass(h);

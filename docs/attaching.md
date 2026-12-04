@@ -26,7 +26,8 @@
   - the world render call (`0x4FB03D`): stock-fog override and restore;
   - after the opaque M2 pass (`0x4F911D`): captures camera inputs;
   - the liquid surface pass (`0x4F9170`): forces depth writes;
-  - world-name text (`0x7E5818`): draws the fog unless it already composited this frame, then suppresses depth writes;
+  - world-name text (`0x7E5818`): draws the fog unless it already composited this frame or the glare thunk is installed
+    and the glare pass has not yet returned, then suppresses depth writes;
   - before the frame effects (`0x4F9281`): draws the fog over the completed world when the world text did not.
 
   The original bytes are checked first; on any mismatch nothing is patched. Two more retarget the far-clip clamp calls

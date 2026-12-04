@@ -153,3 +153,12 @@ The renames, the release workflow and the data and log folder moves (84b27ff, de
 the INI takeover (5271c81, db47c53, ea0d3d0), 8092ab3 and 080d8d6 (a loader that can load the DLL late; our proxy
 imports it statically), ae9b6ef (a test for a shader family we do not have), halo occlusion (removed upstream in
 51a748b), and 0615f93's map-id read (ours, `DayNight::s_mapId`, is better).
+
+## Reforged round (2026-12-03)
+
+- Transparent fog (`port-fog`): bd59cae (name text, drawn inside M2 pass 1, waits for the glare thunk).
+- Transparent fog (`port-fog`): 0cfd272, d076f5d, b3b24f9, 680a976, 4964ce3 as one commit (each see-through model fogged
+  at its own position, gamma blend matched to the linear composite); the two logging commits were left out with
+  e261c21, dc49536 and 652f829 (probe and logging, removed upstream by 6a34781).
+- Transparent fog (`port-fog`): cb2db97 (lights within 3 yd of a model left out of its fog), after the per-model
+  commit it depends on.
