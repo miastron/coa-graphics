@@ -2960,6 +2960,7 @@ void CheckSettingsWindowKeepsItsSize(Harness& h, const PanelRect& expected, cons
 #include "light_walk_benchmark.h"
 #include "light_selection_checks.h"
 #include "local_light_stabiliser_checks.h"
+#include "twin_light_checks.h"
 #include "spell_light_checks.h"
 #include "client_light_stay_checks.h"
 #include "camera_focus_checks.h"
@@ -3401,6 +3402,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
         RUN_GROUP(CheckInteriorInputsSurviveAnIncompleteWalk());
         RUN_GROUP(CheckHdrLocalLightColours());
         RUN_GROUP(local_light_stabiliser_checks::CheckLocalLightStabiliser());
+        RUN_GROUP(twin_light_checks::CheckTwinLights());
         RUN_GROUP(spell_light_checks::CheckSpellLights());
         RUN_GROUP(spell_slot_checks::CheckSpellSlots());
         RUN_GROUP(target_arrow_checks::CheckTargetArrow());
@@ -3508,6 +3510,7 @@ int Run(const std::wstring& outDir, const std::string& dataPath, const std::wstr
     RUN_GROUP(CheckInteriorInputsSurviveAnIncompleteWalk());
     RUN_GROUP(CheckHdrLocalLightColours());
     RUN_GROUP(local_light_stabiliser_checks::CheckLocalLightStabiliser());
+    RUN_GROUP(twin_light_checks::CheckTwinLights());
     RUN_GROUP(spell_light_checks::CheckSpellLights());
     RUN_GROUP(spell_slot_checks::CheckSpellSlots());
     RUN_GROUP(spell_light_checks::CheckTextureTintOnTheDevice(h.dev));
